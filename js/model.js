@@ -1,9 +1,9 @@
 // Quy tắc nghiệp vụ, tách khỏi giao diện để dễ kiểm tra.
 import { today, num, isDate } from './util.js';
 
-export const STATUSES = [['todo', 'Chưa làm'], ['doing', 'Đang làm'], ['blocked', 'Đang vướng'], ['done', 'Hoàn thành']];
-export const PRIORITIES = [['high', 'Cao'], ['normal', 'Bình thường'], ['low', 'Thấp']];
-export const EQ_STATUSES = [['run', 'Đang chạy', '●'], ['setup', 'Cài đặt', '◆'], ['maint', 'Bảo trì', '▲'], ['stop', 'Dừng lỗi', '■'], ['off', 'Không dùng', '○']];
+export const STATUSES = [['todo', 'To do'], ['doing', 'In progress'], ['blocked', 'Blocked'], ['done', 'Done']];
+export const PRIORITIES = [['high', 'High'], ['normal', 'Normal'], ['low', 'Low']];
+export const EQ_STATUSES = [['run', 'Running', '●'], ['setup', 'Setup', '◆'], ['maint', 'Maintenance', '▲'], ['stop', 'Down', '■'], ['off', 'Not in use', '○']];
 export const nameOf = (list, key) => list.find(([k]) => k === key)?.[1] ?? '';
 
 export const isLate = (t, day = today()) => t.status !== 'done' && isDate(t.end) && t.end < day;

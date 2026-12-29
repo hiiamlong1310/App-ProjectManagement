@@ -19,7 +19,7 @@ export class GraphAdapter {
     });
     if (!res.ok) throw new Error(explain(res.status));
     const item = await res.json();
-    if (!item.folder) throw new Error('Link này không trỏ tới thư mục.');
+    if (!item.folder) throw new Error('This link does not point to a folder.');
     return new GraphAdapter(getToken, item.parentReference.driveId, item.id, item.name);
   }
   async #call(url, init = {}, tries = 3) {
@@ -87,17 +87,17 @@ export class GraphAdapter {
 }
 
 function explain(status) {
-  if (status === 401) return 'Phiên đăng nhập đã hết hạn. Hãy kết nối lại.';
-  if (status === 403) return 'Tài khoản hoặc app chưa được cấp quyền vào thư mục này.';
-  if (status === 404) return 'Không tìm thấy thư mục trong link.';
-  if (status === 423) return 'File đang bị khóa. Hãy thử lại sau ít phút.';
-  return `SharePoint báo lỗi ${status}. Hãy thử lại.`;
+  if (status === 401) return 'Your session has expired. Connect again.';
+  if (status === 403) return 'Your account or this app does not have access to this folder.';
+  if (status === 404) return 'The folder in this link was not found.';
+  if (status === 423) return 'The file is locked. Try again in a few minutes.';
+  return `SharePoint returned error ${status}. Try again.`;
 }
 
 let msalApp;
 export async function signIn(cfg) {
   if (!globalThis.msal) {
-    await new Promise((ok, no) => { const s = document.createElement('script'); s.src = 'vendor/msal-browser.min.js'; s.onload = ok; s.onerror = () => no(new Error('Không tải được thư viện đăng nhập.')); document.head.append(s); });
+    await new Promise((ok, no) => { const s = document.createElement('script'); s.src = 'vendor/msal-browser.min.js'; s.onload = ok; s.onerror = () => no(new Error('The sign-in library could not be loaded.')); document.head.append(s); });
   }
   if (!msalApp) {
     msalApp = new globalThis.msal.PublicClientApplication({

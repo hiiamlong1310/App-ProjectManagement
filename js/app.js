@@ -6,15 +6,20 @@ import { DemoAdapter } from './adapters/demo.js';
 import { FolderAdapter, folderSupported, pickFolder, rememberFolder, recallFolder, forgetFolder } from './adapters/folder.js';
 import { GraphAdapter, signIn } from './adapters/graph.js';
 import { toast, message, quick } from './ui.js';
+import { icon } from './icons.js';
 import * as T from './views/tasks.js';
 import * as F from './views/factory.js';
 import * as D from './views/data.js';
 
 const view = document.getElementById('view'), nav = document.getElementById('nav'), conn = document.getElementById('conn'), dlg = document.getElementById('dlg');
-const VIEWS = { homnay: ['Hôm nay', T.todayView], kanban: ['Kanban', T.kanbanView, T.bindKanban], gantt: ['Gantt', T.ganttView, T.bindGantt], layout: ['Layout', F.layoutView, F.bindLayout], sanxuat: ['Sản xuất', F.productionView, F.drawCharts], dulieu: ['Dữ liệu', () => D.dataView(cfg)] };
+const VIEWS = { today: ['Today', T.todayView], kanban: ['Kanban', T.kanbanView, T.bindKanban], gantt: ['Gantt', T.ganttView, T.bindGantt], layout: ['Layout', F.layoutView, F.bindLayout], production: ['Production', F.productionView, F.drawCharts], data: ['Data', () => D.dataView(cfg)] };
+const NAV_TONE = { today: 'butter', kanban: 'blue', gantt: 'lilac', layout: 'mint', production: 'peach' };
+nav.innerHTML = Object.entries(NAV_TONE).map(([k, tone]) => `<a href="#${k}"><span class="tile t-${tone}">${icon(k)}</span>${VIEWS[k][0]}</a>`).join('');
+conn.querySelector('.tile').innerHTML = icon('data');
+const mark = (a, on) => { if (on) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current'); };
 let busy = false, pending = false, shown = null;
 const setBusy = (v) => { busy = v; if (!v && pending) setTimeout(render); };
-const current = () => { const k = location.hash.slice(1); return VIEWS[k] ? k : 'homnay'; };
+const current = () => { const k = location.hash.slice(1); return VIEWS[k] ? k : 'today'; };
 
 function render() {
   if (busy) { pending = true; return; }
@@ -27,25 +32,25 @@ function render() {
   bind?.(box, setBusy);
   if (same) { for (const [s, x, y] of inner) { const el = box.querySelector(s); if (el && x !== undefined) { el.scrollLeft = x; el.scrollTop = y; } } if (focus) document.getElementById(focus)?.focus({ preventScroll: true }); } else { if (key === 'gantt') T.scrollToToday(box); if (shown) scrollTo(0, 0); }
   shown = key;
-  nav.innerHTML = Object.entries(VIEWS).filter(([k]) => k !== 'dulieu').map(([k, [l]]) => `<a href="#${k}"${k === key ? ' aria-current="page"' : ''}>${l}</a>`).join('');
+  for (const a of nav.children) mark(a, a.hash === `#${key}`);
   document.getElementById('project').textContent = store.project.name; document.title = `${VIEWS[key][0]} | ${store.project.name}`;
   header();
 }
 function header(error) {
   conn.className = error ? 'bad' : store.adapter?.kind ?? '';
-  conn.toggleAttribute('aria-current', current() === 'dulieu');
-  conn.querySelector('span').textContent = error ? 'Mất kết nối' : store.adapter?.kind === 'demo' ? 'Dữ liệu mẫu' : store.problems.length ? 'Cần kiểm tra file' : 'Đã kết nối';
+  mark(conn, current() === 'data');
+  document.getElementById('conn-text').textContent = error ? 'Disconnected' : store.adapter?.kind === 'demo' ? 'Sample data' : store.problems.length ? 'Files need checking' : 'Connected';
   conn.title = error ? message(error) : store.adapter?.label ?? '';
 }
 async function connect(adapter, after) {
   D.ui.note = '';
-  try { await store.use(adapter); setMe(readMe()); await after?.(); toast('Đã kết nối'); } catch (e) { if (e.name !== 'AbortError') D.ui.note = message(e); }
+  try { await store.use(adapter); setMe(readMe()); await after?.(); toast('Connected'); } catch (e) { if (e.name !== 'AbortError') D.ui.note = message(e); }
   render();
 }
 const readMe = () => { try { return localStorage.getItem(`pm-me-${store.adapter.kind}`) ?? ''; } catch { return ''; } };
 function setMe(id) { store.me = store.get('members', id) ? id : ''; try { localStorage.setItem(`pm-me-${store.adapter.kind}`, store.me); } catch { /* bỏ qua */ } }
 async function openFolder(handle) {
-  if ((await handle.requestPermission({ mode: 'readwrite' })) !== 'granted') { D.ui.note = 'Bạn chưa cho phép app ghi vào thư mục.'; render(); return; }
+  if ((await handle.requestPermission({ mode: 'readwrite' })) !== 'granted') { D.ui.note = 'You have not allowed the app to write to the folder.'; render(); return; }
   await connect(new FolderAdapter(handle), async () => { D.ui.waiting = null; await rememberFolder(handle).catch(() => {}); });
 }
 
@@ -54,17 +59,17 @@ const actions = {
   day: (d) => { T.ui.day = addDays(T.ui.day, Number(d.n)); render(); }, zoom: (d) => { T.ui.zoom = d.n; shown = null; render(); },
   fday: (d) => { F.ui.day = addDays(F.ui.day, Number(d.n)); render(); },
   'layout-edit': () => { F.ui.edit = !F.ui.edit; render(); }, 'eq-new': () => F.editEquipment(), 'eq-edit': (d) => F.editEquipment(d.id), 'eq-status': (d) => F.editStatus(d.id),
-  'img-del': () => quick(() => store.save('settings', { id: 'layout', image: '' }), 'Đã bỏ ảnh'), daily: (d) => F.editDaily(d.id, d.day),
+  'img-del': () => quick(() => store.save('settings', { id: 'layout', image: '' }), 'Image removed'), daily: (d) => F.editDaily(d.id, d.day),
   member: (d) => D.editMember(d.id), lineitem: (d) => D.editLine(d.id), project: () => D.editProject(),
   pick: async () => { let h; try { h = await pickFolder(); } catch (e) { if (e.name !== 'AbortError') { D.ui.note = message(e); render(); } return; } await openFolder(h); },
   reconnect: () => openFolder(D.ui.waiting),
   graph: async () => { const p = parseShareLink(D.ui.link); if (!p.ok) return; let a; try { a = await GraphAdapter.open(await signIn(cfg), p.url); } catch (e) { D.ui.note = message(e); render(); return; } await connect(a); },
   disconnect: async () => { await forgetFolder().catch(() => {}); D.ui.waiting = null; await connect(new DemoAdapter()); },
-  'demo-reset': async () => { store.adapter.reset(); await store.refresh(); toast('Đã đặt lại dữ liệu mẫu'); },
+  'demo-reset': async () => { store.adapter.reset(); await store.refresh(); toast('Sample data reset'); },
   export: async () => {
     const text = JSON.stringify(store.export(), null, 1);
-    if (window.self !== window.top) { try { await navigator.clipboard.writeText(text); toast('Bản xem thử không tải file được, đã sao chép dữ liệu'); } catch { toast('Bản xem thử không tải file được'); } return; }
-    const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([text], { type: 'application/json' })); a.download = `sao-luu-${today()}.json`; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+    if (window.self !== window.top) { try { await navigator.clipboard.writeText(text); toast('Downloads are not available in this preview, so the data was copied instead'); } catch { toast('Downloads are not available in this preview'); } return; }
+    const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([text], { type: 'application/json' })); a.download = `backup-${today()}.json`; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 5000);
   },
 };
 const changes = {
@@ -75,7 +80,7 @@ const changes = {
 view.addEventListener('click', (e) => { const b = e.target.closest('[data-act]'); if (b && !b.disabled) actions[b.dataset.act]?.(b.dataset); });
 view.addEventListener('change', (e) => { const k = e.target.dataset?.change; if (k) changes[k]?.(e.target.value, e.target.dataset, e.target); });
 addEventListener('hashchange', render);
-let rt; addEventListener('resize', () => { clearTimeout(rt); rt = setTimeout(() => { if (current() === 'sanxuat') F.drawCharts(view); }, 150); });
+let rt; addEventListener('resize', () => { clearTimeout(rt); rt = setTimeout(() => { if (current() === 'production') F.drawCharts(view); }, 150); });
 store.addEventListener('change', render); store.addEventListener('sync', () => header());
 
 // Tự tải thay đổi của người khác khi app đang mở.
@@ -91,7 +96,7 @@ if (folderSupported()) {
   const h = await recallFolder().catch(() => null);
   if (h) {
     if ((await h.queryPermission({ mode: 'readwrite' }).catch(() => '')) === 'granted') await connect(new FolderAdapter(h));
-    else { D.ui.waiting = h; const b = document.getElementById('banner'); b.hidden = false; b.innerHTML = '<span>App đang hiện dữ liệu mẫu. Hãy mở lại thư mục dữ liệu của bạn.</span><button>Mở lại thư mục</button>'; b.querySelector('button').onclick = async () => { await openFolder(h); if (store.adapter.kind === 'folder') b.hidden = true; }; }
+    else { D.ui.waiting = h; const b = document.getElementById('banner'); b.hidden = false; b.innerHTML = '<span>The app is showing sample data. Reopen your data folder.</span><button>Reopen folder</button>'; b.querySelector('button').onclick = async () => { await openFolder(h); if (store.adapter.kind === 'folder') b.hidden = true; }; }
   }
 }
 render();

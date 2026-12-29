@@ -52,7 +52,7 @@ export class Store extends EventTarget {
     this.#data[coll].delete(id);
     this.dispatchEvent(new Event('change'));
   }
-  get project() { return { id: 'project', name: 'Dự án mới', defectTypes: [], defectTarget: 1, ...this.get('settings', 'project') }; }
+  get project() { return { id: 'project', name: 'New project', defectTypes: [], defectTarget: 1, ...this.get('settings', 'project') }; }
   export() { return Object.fromEntries(COLLECTIONS.map((c) => [c, this.all(c)])); }
 }
 export const store = new Store();

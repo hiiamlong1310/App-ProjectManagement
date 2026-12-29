@@ -4,7 +4,7 @@
    remove(coll, id, tag)
    tag: phiên bản đã đọc. undefined = bản ghi mới, null = chủ động ghi đè. */
 export class ConflictError extends Error {
-  constructor() { super('Người khác vừa sửa mục này.'); this.name = 'ConflictError'; }
+  constructor() { super('Someone else just edited this item.'); this.name = 'ConflictError'; }
 }
 export function checkTag(expected, current) {
   if (expected === null) return;

@@ -1,11 +1,11 @@
 import { checkTag } from './common.js';
 import { sampleData } from '../sample.js';
 
-const KEY = 'pm-demo-v1';
+const KEY = 'pm-demo-v2';
 // Dữ liệu mẫu, chỉ nằm trong trình duyệt này.
 export class DemoAdapter {
   kind = 'demo';
-  label = 'Dữ liệu mẫu';
+  label = 'Sample data';
   constructor() {
     try { this.db = JSON.parse(localStorage.getItem(KEY)); } catch { /* trình duyệt chặn lưu */ }
     if (!this.db) this.reset();

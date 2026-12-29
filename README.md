@@ -1,7 +1,10 @@
 # Quản lý dự án
 
 Web app tĩnh: tiến độ hàng ngày của từng người, Kanban, Gantt, layout thiết bị, kế hoạch sản xuất và tỉ lệ lỗi.
-Mã nguồn không chứa dữ liệu. Dữ liệu nằm trong thư mục SharePoint của công ty.
+Giao diện app dùng tiếng Anh. Mã nguồn không chứa dữ liệu. Dữ liệu nằm trong thư mục SharePoint của công ty.
+
+## Giao diện
+Màu pastel khai báo ở đầu `css/app.css` (mỗi tông có 3 mức: nền, mảng màu, chữ), icon ở `js/icons.js`. Có sẵn chế độ tối theo cài đặt của máy.
 
 ## Chạy thử trên máy
 `python3 -m http.server 8080`, rồi mở http://localhost:8080. Không cần cài thư viện hay build.
@@ -19,5 +22,5 @@ Chỉ có link thì chưa đủ để đọc ghi: Microsoft Graph luôn yêu c�
 
 ## Dữ liệu được lưu thế nào
 Mỗi bản ghi là một file JSON: `tasks/`, `updates/`, `daily/`, `equipment/`, `eqlog/`, `members/`, `lines/`, `settings/`.
-App tự đọc lại mỗi 20 giây và báo khi có người vừa sửa cùng mục. Nếu hai máy sửa cùng mục trước khi OneDrive đồng bộ kịp, OneDrive có thể tạo bản sao file, và app sẽ báo trong mục Dữ liệu.
-"Bạn là ai" chỉ để ghi tên, không phải đăng nhập. Ai có quyền sửa thư mục đều sửa được mọi mục.
+App tự đọc lại mỗi 20 giây và báo khi có người vừa sửa cùng mục. Nếu hai máy sửa cùng mục trước khi OneDrive đồng bộ kịp, OneDrive có thể tạo bản sao file, và app sẽ báo trong mục Data.
+"Who are you?" chỉ để ghi tên, không phải đăng nhập. Ai có quyền sửa thư mục đều sửa được mọi mục.

@@ -9,7 +9,7 @@ const missing = (e) => e?.name === 'NotFoundError';
 export class FolderAdapter {
   kind = 'folder';
   #cache = new Map();
-  constructor(root) { this.root = root; this.label = `Thư mục ${root.name || 'đã chọn'}`; }
+  constructor(root) { this.root = root; this.label = `Folder: ${root.name || 'selected folder'}`; }
   async #dir(coll, create = false) {
     try { return await this.root.getDirectoryHandle(coll, { create }); } catch (e) { if (missing(e) && !create) return null; throw e; }
   }

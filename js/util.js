@@ -9,12 +9,15 @@ export const addDays = (s, n) => { const d = parse(s); d.setDate(d.getDate() + n
 // Làm tròn vì ngày đổi giờ mùa hè dài 23 hoặc 25 tiếng.
 export const diffDays = (a, b) => Math.round((parse(b) - parse(a)) / 864e5);
 export const monday = (s) => addDays(s, -((parse(s).getDay() + 6) % 7));
-export const dm = (s) => (isDate(s) ? `${s.slice(8)}/${s.slice(5, 7)}` : '');
-export const dmy = (s) => (isDate(s) ? `${dm(s)}/${s.slice(0, 4)}` : '');
-export const weekday = (s) => ['CN', 'T2', 'T3', 'T4', 'T5', 'T6', 'T7'][parse(s).getDay()];
+const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+// Viết tên tháng để không nhầm ngày với tháng: 5 Jan, không phải 05/01.
+export const monthYear = (s) => `${MONTHS[Number(s.slice(5, 7)) - 1]} ${s.slice(0, 4)}`;
+export const dm = (s) => (isDate(s) ? `${Number(s.slice(8))} ${MONTHS[Number(s.slice(5, 7)) - 1]}` : '');
+export const dmy = (s) => (isDate(s) ? `${dm(s)} ${s.slice(0, 4)}` : '');
+export const weekday = (s) => ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'][parse(s).getDay()];
 export const num = (v) => { const n = Number(v); return Number.isFinite(n) ? n : 0; };
-export const fmt = (n) => num(n).toLocaleString('vi-VN');
-export const pct = (n, digits = 1) => `${num(n).toLocaleString('vi-VN', { maximumFractionDigits: digits })}%`;
+export const fmt = (n) => num(n).toLocaleString('en-US');
+export const pct = (n, digits = 1) => `${num(n).toLocaleString('en-US', { maximumFractionDigits: digits })}%`;
 export const newId = (prefix) => `${prefix}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`;
 // Mã bản ghi cũng là tên file, nên chỉ cho phép ký tự an toàn.
 export const safeId = (id) => typeof id === 'string' && /^[A-Za-z0-9_-]{1,120}$/.test(id);

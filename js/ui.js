@@ -1,12 +1,24 @@
-import { esc } from './util.js';
+import { esc, num, clamp } from './util.js';
 import { store } from './store.js';
+import { icon } from './icons.js';
 
 const $ = (id) => document.getElementById(id);
 let toastTimer;
 export function toast(text) { const t = $('toast'); t.textContent = text; t.className = 'on'; clearTimeout(toastTimer); toastTimer = setTimeout(() => { t.className = ''; }, 3500); }
 export const options = (list, cur) => list.map(([v, l]) => `<option value="${esc(v)}"${String(v) === String(cur ?? '') ? ' selected' : ''}>${esc(l)}</option>`).join('');
-export const people = (blank = 'Chưa giao') => [['', blank], ...store.all('members').sort((a, b) => a.name.localeCompare(b.name, 'vi')).map((m) => [m.id, m.name])];
+export const people = (blank = 'Unassigned') => [['', blank], ...store.all('members').sort((a, b) => a.name.localeCompare(b.name, 'vi')).map((m) => [m.id, m.name])];
 export const lineList = () => store.all('lines').sort((a, b) => a.name.localeCompare(b.name, 'vi'));
+
+// Các mảnh giao diện dùng chung. tone là một lớp màu trong app.css (t-blue, doing, stop...).
+export const pill = (tone, label, ic = '') => `<span class="pill ${esc(tone)}">${ic && icon(ic)}${esc(label)}</span>`;
+export const meter = (v) => { const p = clamp(num(v), 0, 100); return `<div class="meter"><span><i style="width:${p}%"></i></span><b>${p}%</b></div>`; };
+export const figure = (tone, ic, label, value) => `<div class="${tone}"><span class="tile">${icon(ic)}</span><dt>${esc(label)}</dt><dd>${esc(value)}</dd></div>`;
+const TONES = ['lilac', 'peach', 'blue', 'mint', 'butter', 'rose'];
+// Mỗi người giữ một màu cố định tính từ mã, nên không đổi khi thêm bớt người. Tên Việt: lấy chữ đầu của tên gọi.
+export function avatar(m, small = false) {
+  const tone = m?.id ? TONES[[...m.id].reduce((s, c) => s + c.charCodeAt(0), 0) % TONES.length] : 'slate';
+  return `<span class="av${small ? ' sm' : ''} t-${tone}" aria-hidden="true">${esc([...(m?.id ? m.name.trim().split(/\s+/).at(-1) : '')][0]?.toLocaleUpperCase('vi') ?? '?')}</span>`;
+}
 
 function field(f) {
   const a = `id="f-${f.name}" name="${f.name}"${f.required ? ' required' : ''}`;
@@ -21,10 +33,10 @@ function field(f) {
 }
 export function closeDialog() { $('dlg').close(); }
 // onSave và onDelete ném lỗi thì form vẫn mở, người dùng không mất nội dung đã nhập.
-export function form({ title, fields, onSave, onDelete, saveLabel = 'Lưu', check }) {
+export function form({ title, fields, onSave, onDelete, saveLabel = 'Save', check }) {
   const dlg = $('dlg');
   dlg.innerHTML = `<form novalidate><h2>${esc(title)}</h2><div class="fields">${fields.map(field).join('')}</div><p class="err" role="alert"></p>
-    <footer>${onDelete ? '<button type="button" class="danger" data-del>Xóa</button>' : ''}<button type="button" data-close>Hủy</button><button class="primary">${esc(saveLabel)}</button></footer></form>`;
+    <footer>${onDelete ? '<button type="button" class="danger" data-del>Delete</button>' : ''}<button type="button" data-close>Cancel</button><button class="primary">${esc(saveLabel)}</button></footer></form>`;
   const f = dlg.querySelector('form'), err = f.querySelector('.err');
   const run = async (fn, done) => {
     err.textContent = ''; const btns = [...f.querySelectorAll('footer button')]; btns.forEach((b) => { b.disabled = true; });
@@ -32,31 +44,31 @@ export function form({ title, fields, onSave, onDelete, saveLabel = 'Lưu', chec
       if (e.name === 'ConflictError') conflict(f, run, fn); else err.textContent = message(e);
     } finally { btns.forEach((b) => { b.disabled = false; }); }
   };
-  f.addEventListener('input', (e) => { if (e.target.type === 'range') e.target.nextElementSibling.textContent = `${e.target.value}%`; });
+  f.addEventListener('input', (e) => { e.target.removeAttribute('aria-invalid'); if (e.target.type === 'range') e.target.nextElementSibling.textContent = `${e.target.value}%`; });
   f.querySelector('[data-close]').onclick = () => dlg.close();
   f.onsubmit = (e) => {
     e.preventDefault();
     const bad = [...f.elements].find((x) => x.willValidate && (!x.checkValidity() || (x.required && !x.value.trim())));
-    if (bad) { err.textContent = `Hãy kiểm tra ô “${bad.closest('label')?.querySelector('span')?.textContent ?? ''}”.`; bad.focus(); return; }
+    if (bad) { err.textContent = `Check the field “${bad.closest('label')?.querySelector('span')?.textContent ?? ''}”.`; bad.setAttribute('aria-invalid', 'true'); bad.focus(); return; }
     const v = Object.fromEntries(fields.filter((x) => x.type !== 'html').map((x) => [x.name, x.type === 'check' ? f.elements[x.name].checked : f.elements[x.name].value.trim()]));
     const problem = check?.(v); if (problem) { err.textContent = problem; return; }
-    run((force) => onSave(v, force), 'Đã lưu');
+    run((force) => onSave(v, force), 'Saved');
   };
   const del = f.querySelector('[data-del]');
-  if (del) del.onclick = () => { if (del.dataset.sure) run(() => onDelete(), 'Đã xóa'); else { del.dataset.sure = 1; del.textContent = 'Bấm lần nữa để xóa'; } };
+  if (del) del.onclick = () => { if (del.dataset.sure) run(() => onDelete(), 'Deleted'); else { del.dataset.sure = 1; del.textContent = 'Click again to delete'; } };
   if (!dlg.open) dlg.showModal();
 }
 function conflict(f, run, fn) {
   const box = f.querySelector('.err');
-  box.innerHTML = 'Người khác vừa sửa mục này sau khi bạn mở. <button type="button" id="f-reload">Bỏ phần của tôi, xem bản mới</button> <button type="button" id="f-force">Ghi đè bằng phần của tôi</button>';
-  box.querySelector('#f-reload').onclick = async () => { $('dlg').close(); await store.refresh().catch(() => {}); toast('Đã tải bản mới nhất'); };
-  box.querySelector('#f-force').onclick = () => run(() => fn(true), 'Đã ghi đè');
+  box.innerHTML = 'Someone else edited this item after you opened it. <button type="button" id="f-reload">Discard mine, load the latest</button> <button type="button" id="f-force">Overwrite with mine</button>';
+  box.querySelector('#f-reload').onclick = async () => { $('dlg').close(); await store.refresh().catch(() => {}); toast('Latest version loaded'); };
+  box.querySelector('#f-force').onclick = () => run(() => fn(true), 'Overwritten');
 }
 export function message(e) {
-  if (e?.name === 'ConflictError') return 'Người khác vừa sửa mục này. App đã tải lại bản mới, hãy thử lại.';
-  if (e?.name === 'NotAllowedError') return 'Trình duyệt chưa cho phép ghi vào thư mục. Hãy mở mục Dữ liệu và cấp quyền lại.';
-  if (e?.name === 'NotFoundError') return 'Không tìm thấy thư mục dữ liệu. Có thể thư mục đã bị chuyển hoặc ngừng đồng bộ.';
-  return e?.message || 'Có lỗi xảy ra. Hãy thử lại.';
+  if (e?.name === 'ConflictError') return 'Someone else just edited this item. The latest version has been loaded, please try again.';
+  if (e?.name === 'NotAllowedError') return 'The browser has not allowed writing to the folder. Open Data and grant access again.';
+  if (e?.name === 'NotFoundError') return 'The data folder was not found. It may have been moved or stopped syncing.';
+  return e?.message || 'Something went wrong. Try again.';
 }
 // Thao tác nhanh ngoài form (kéo thẻ, đổi trạng thái): báo lỗi và tải lại bản mới.
 export async function quick(fn, done) {

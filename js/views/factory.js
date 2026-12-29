@@ -1,35 +1,36 @@
 import { esc, today, addDays, dm, dmy, weekday, monday, num, fmt, pct, clamp, newId } from '../util.js';
 import { store } from '../store.js';
 import { EQ_STATUSES, nameOf, summarize, defectTotal, hasActual, equipmentStatus } from '../model.js';
-import { form, lineList, options, quick, tagFor } from '../ui.js';
+import { form, lineList, options, quick, tagFor, pill, figure } from '../ui.js';
+import { icon } from '../icons.js';
 
 export const ui = { day: today(), line: '', edit: false };
-const lineName = (id) => store.get('lines', id)?.name ?? 'Chưa gán line';
-const stepper = (unit, label) => `<div class="stepper"><button data-act="fday" data-n="${-unit}" aria-label="${label} trước">‹</button><input type="date" id="fday" data-change="fday" value="${ui.day}" aria-label="Chọn ngày"><button data-act="fday" data-n="${unit}" aria-label="${label} sau">›</button></div>`;
+const lineName = (id) => store.get('lines', id)?.name ?? 'No line';
+const stepper = (unit, label) => `<div class="stepper"><button data-act="fday" data-n="${-unit}" aria-label="Previous ${label}">${icon('prev')}</button><input type="date" id="fday" data-change="fday" value="${ui.day}" aria-label="Choose a date"><button data-act="fday" data-n="${unit}" aria-label="Next ${label}">${icon('next')}</button></div>`;
 
 /* Layout thiết bị */
 export function layoutView() {
   const logs = store.all('eqlog'), eq = store.all('equipment').sort((a, b) => String(a.code).localeCompare(String(b.code), 'vi', { numeric: true }));
   const rows = eq.map((e) => ({ e, s: equipmentStatus(logs, e.id, ui.day) })), count = (k) => rows.filter((r) => r.s.status === k).length;
   const img = store.get('settings', 'layout')?.image, safeImg = typeof img === 'string' && /^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+/=]+$/.test(img) ? img : '';
-  return `<div class="bar"><h2>Layout thiết bị ngày ${dmy(ui.day)}</h2>${stepper(1, 'Ngày')}<button data-act="layout-edit" aria-pressed="${ui.edit}">${ui.edit ? 'Xong sắp xếp' : 'Sắp xếp layout'}</button><button class="primary" data-act="eq-new">Thêm thiết bị</button></div>
-  ${ui.edit ? `<div class="editbar"><p>Kéo máy để đổi chỗ, kéo góc dưới bên phải để đổi cỡ.</p><label class="btn">Đặt ảnh mặt bằng<input type="file" id="layout-img" data-change="layout-img" accept="image/png,image/jpeg,image/webp"></label>${safeImg ? '<button data-act="img-del">Bỏ ảnh</button>' : ''}</div>` : ''}
+  return `<div class="bar"><h2>Equipment layout, ${dmy(ui.day)}</h2>${stepper(1, 'day')}<button data-act="layout-edit" aria-pressed="${ui.edit}">${icon(ui.edit ? 'check' : 'move')}${ui.edit ? 'Done arranging' : 'Arrange layout'}</button><button class="primary" data-act="eq-new">${icon('plus')}Add equipment</button></div>
+  ${ui.edit ? `<div class="editbar"><p>Drag a machine to move it, or drag its bottom-right corner to resize it.</p><label class="btn">Set floor plan image<input type="file" id="layout-img" data-change="layout-img" accept="image/png,image/jpeg,image/webp"></label>${safeImg ? '<button data-act="img-del">Remove image</button>' : ''}</div>` : ''}
   <p class="legend">${EQ_STATUSES.map(([k, l, i]) => `<span class="eqk ${k}"><i>${i}</i>${l} <b>${count(k)}</b></span>`).join('')}</p>
-  <div class="floorwrap"><div class="floor${ui.edit ? ' editing' : ''}" id="floor">${safeImg ? `<img src="${safeImg}" alt="Ảnh mặt bằng">` : ''}${rows.map(({ e, s }) => `<button class="eq ${esc(s.status)}" data-act="${ui.edit ? 'eq-edit' : 'eq-status'}" data-id="${esc(e.id)}" style="left:${num(e.x)}%;top:${num(e.y)}%;width:${num(e.w)}%;height:${num(e.h)}%"><small>${esc(e.code)}, ${esc(lineName(e.lineId))}</small><strong>${esc(e.name)}</strong><span>${EQ_STATUSES.find(([k]) => k === s.status)?.[2] ?? ''} ${nameOf(EQ_STATUSES, s.status)}</span>${ui.edit ? '<u></u>' : ''}</button>`).join('')}${rows.length ? '' : '<p class="empty">Chưa có thiết bị. Bấm Thêm thiết bị để bắt đầu.</p>'}</div></div>
-  <div class="scroll"><table><thead><tr><th class="name">Thiết bị</th><th>Line</th><th>Trạng thái</th><th>Ghi chú</th><th>Cập nhật</th></tr></thead><tbody>${rows.map(({ e, s }) => `<tr><td class="name"><button class="link" data-act="eq-status" data-id="${esc(e.id)}">${esc(e.name)}</button></td><td>${esc(lineName(e.lineId))}</td><td class="nw">${nameOf(EQ_STATUSES, s.status)}</td><td>${esc(s.note)}</td><td>${dm(s.date) || 'Chưa có'}</td></tr>`).join('')}</tbody></table></div>`;
+  <div class="floorwrap"><div class="floor${ui.edit ? ' editing' : ''}" id="floor">${safeImg ? `<img src="${safeImg}" alt="Floor plan">` : ''}${rows.map(({ e, s }) => `<button class="eq ${esc(s.status)}" data-act="${ui.edit ? 'eq-edit' : 'eq-status'}" data-id="${esc(e.id)}" style="left:${num(e.x)}%;top:${num(e.y)}%;width:${num(e.w)}%;height:${num(e.h)}%"><small>${esc(e.code)}, ${esc(lineName(e.lineId))}</small><strong>${esc(e.name)}</strong><span>${EQ_STATUSES.find(([k]) => k === s.status)?.[2] ?? ''} ${nameOf(EQ_STATUSES, s.status)}</span>${ui.edit ? '<u></u>' : ''}</button>`).join('')}${rows.length ? '' : '<p class="empty">No equipment yet. Select Add equipment to start.</p>'}</div></div>
+  <div class="scroll"><table><thead><tr><th class="name">Equipment</th><th>Line</th><th>Status</th><th>Notes</th><th>Updated</th></tr></thead><tbody>${rows.map(({ e, s }) => `<tr><td class="name"><button class="link" data-act="eq-status" data-id="${esc(e.id)}">${esc(e.name)}</button></td><td>${esc(lineName(e.lineId))}</td><td class="nw">${pill(s.status, nameOf(EQ_STATUSES, s.status))}</td><td>${esc(s.note)}</td><td>${dm(s.date) || 'Not yet'}</td></tr>`).join('')}</tbody></table></div>`;
 }
 export function editStatus(id) {
   const e = store.get('equipment', id); if (!e) return;
   const logId = `${ui.day}_${id}`, cur = equipmentStatus(store.all('eqlog'), id, ui.day), tag = tagFor('eqlog', logId), has = store.get('eqlog', logId);
-  form({ title: `${e.name}, ngày ${dm(ui.day)}`, fields: [
-    { name: 'status', label: 'Trạng thái', type: 'select', options: EQ_STATUSES, value: cur.date ? cur.status : 'run' }, { name: 'note', label: 'Ghi chú', type: 'area', value: has?.note }],
+  form({ title: `${e.name}, ${dm(ui.day)}`, fields: [
+    { name: 'status', label: 'Status', type: 'select', options: EQ_STATUSES, value: cur.date ? cur.status : 'run' }, { name: 'note', label: 'Notes', type: 'area', value: has?.note }],
   onSave: (v, force) => store.save('eqlog', { id: logId, date: ui.day, equipmentId: id, ...v }, tag(force)) });
 }
 export function editEquipment(id) {
   const old = store.get('equipment', id), e = old ?? { id: newId('e'), code: '', name: '', lineId: lineList()[0]?.id ?? '', x: 40, y: 40, w: 18, h: 18 }, tag = tagFor('equipment', e.id);
-  form({ title: old ? 'Sửa thiết bị' : 'Thêm thiết bị', fields: [
-    { name: 'name', label: 'Tên thiết bị', value: e.name, required: true }, { name: 'code', label: 'Mã thiết bị', value: e.code, half: true },
-    { name: 'lineId', label: 'Line', type: 'select', options: [['', 'Chưa gán'], ...lineList().map((l) => [l.id, l.name])], value: e.lineId, half: true }],
+  form({ title: old ? 'Edit equipment' : 'Add equipment', fields: [
+    { name: 'name', label: 'Equipment name', value: e.name, required: true }, { name: 'code', label: 'Equipment code', value: e.code, half: true },
+    { name: 'lineId', label: 'Line', type: 'select', options: [['', 'Not assigned'], ...lineList().map((l) => [l.id, l.name])], value: e.lineId, half: true }],
   onSave: (v, force) => store.save('equipment', { ...e, ...v }, tag(force)), onDelete: old ? () => store.remove('equipment', e.id, tag()) : null });
 }
 export function bindLayout(root, setBusy) {
@@ -58,7 +59,7 @@ export async function setLayoutImage(file) {
     c.width = Math.round(bmp.width * k); c.height = Math.round(bmp.height * k);
     const g = c.getContext('2d'); g.fillStyle = '#fff'; g.fillRect(0, 0, c.width, c.height); g.drawImage(bmp, 0, 0, c.width, c.height);
     await store.save('settings', { id: 'layout', image: c.toDataURL('image/jpeg', 0.8) });
-  }, 'Đã đặt ảnh mặt bằng');
+  }, 'Floor plan image set');
 }
 
 /* Sản xuất và lỗi */
@@ -66,15 +67,15 @@ const rec = (day, lineId) => store.get('daily', `${day}_${lineId}`);
 export function productionView() {
   const lines = lineList(), week = Array.from({ length: 7 }, (_, i) => addDays(monday(ui.day), i));
   const target = num(store.project.defectTarget), s = summarize(store.all('daily').filter((r) => r.date === ui.day && (!ui.line || r.lineId === ui.line)));
-  const head = `<div class="bar"><h2>Sản xuất ngày ${dmy(ui.day)}</h2>${stepper(1, 'Ngày')}<label class="inline">Line <select id="flt-line" data-change="line">${options([['', 'Tất cả'], ...lines.map((l) => [l.id, l.name])], ui.line)}</select></label></div>`;
-  if (!lines.length) return `${head}<p class="empty">Chưa có line sản xuất. Hãy thêm line trong mục Dữ liệu.</p>`;
+  const head = `<div class="bar"><h2>Production, ${dmy(ui.day)}</h2>${stepper(1, 'day')}<label class="inline">Line <select id="flt-line" data-change="line">${options([['', 'All'], ...lines.map((l) => [l.id, l.name])], ui.line)}</select></label></div>`;
+  if (!lines.length) return `${head}<p class="empty">No production lines yet. Add a line in Data.</p>`;
   const bad = s.rate !== null && target && s.rate > target;
-  return `${head}<dl class="figures"><div><dt>Kế hoạch</dt><dd>${fmt(s.plan)}</dd></div><div><dt>Thực tế</dt><dd>${s.count ? fmt(s.actual) : 'Chưa nhập'}</dd></div><div class="${s.reach !== null && s.reach < 90 ? 'hot' : ''}"><dt>Đạt kế hoạch</dt><dd>${s.reach === null ? '–' : pct(s.reach, 0)}</dd></div><div class="${bad ? 'hot' : ''}"><dt>Tỉ lệ lỗi${target ? `, mục tiêu ${pct(target)}` : ''}</dt><dd>${s.rate === null ? '–' : pct(s.rate, 2)}</dd></div></dl>
-  <h3>Kế hoạch và thực tế trong tuần</h3><p class="hint">Bấm vào ô để nhập kế hoạch, sản lượng và lỗi của ngày đó.</p>
-  <div class="scroll"><table class="week"><thead><tr><th class="name">Line</th>${week.map((d) => `<th class="${d === ui.day ? 'sel' : ''}">${weekday(d)} ${dm(d)}</th>`).join('')}</tr></thead><tbody>${lines.filter((l) => !ui.line || l.id === ui.line).map((l) => `<tr><td class="name">${esc(l.name)}</td>${week.map((d) => { const r = rec(d, l.id), q = r && summarize([r]); return `<td class="${d === ui.day ? 'sel' : ''}"><button data-act="daily" data-id="${esc(l.id)}" data-day="${d}" aria-label="${esc(l.name)} ngày ${dm(d)}">${r ? `<strong>${hasActual(r) ? fmt(r.actual) : '–'}</strong><small>KH ${fmt(r.plan)}</small>${q.rate !== null ? `<small class="${target && q.rate > target ? 'late' : ''}">Lỗi ${pct(q.rate, 2)}</small>` : ''}` : '<span class="muted">Nhập</span>'}</button></td>`; }).join('')}</tr>`).join('')}</tbody></table></div>
-  <div class="charts"><section><h3>Sản lượng 14 ngày</h3><p class="legend"><span class="k actual">Thực tế</span><span class="k plan">Kế hoạch</span></p><svg id="c-out" class="chart" role="img" aria-label="Sản lượng thực tế so với kế hoạch 14 ngày"></svg></section>
-  <section><h3>Tỉ lệ lỗi 14 ngày</h3><p class="legend"><span class="k actual">Tỉ lệ lỗi</span></p><svg id="c-rate" class="chart" role="img" aria-label="Tỉ lệ lỗi 14 ngày"></svg></section></div>
-  <h3>Loại lỗi trong 14 ngày</h3>${defectBars()}<details><summary>Xem số liệu 14 ngày dạng bảng</summary><div class="scroll"><table><thead><tr><th class="name">Ngày</th><th>Kế hoạch</th><th>Thực tế</th><th>Số lỗi</th><th>Tỉ lệ lỗi</th><th>Dừng máy (phút)</th></tr></thead><tbody>${series().map((p) => `<tr><td class="name">${dm(p.d)}</td><td>${fmt(p.plan)}</td><td>${p.count ? fmt(p.actual) : '–'}</td><td>${p.count ? fmt(p.defects) : '–'}</td><td>${p.rate === null ? '–' : pct(p.rate, 2)}</td><td>${fmt(p.down)}</td></tr>`).join('')}</tbody></table></div></details>`;
+  return `${head}<dl class="figures">${figure('t-lilac', 'target', 'Plan', fmt(s.plan))}${figure('t-blue', 'box', 'Actual', s.count ? fmt(s.actual) : 'Not entered')}${figure(s.reach === null ? 't-slate' : s.reach < 90 ? 't-peach' : 't-mint', s.reach !== null && s.reach < 90 ? 'alert' : 'check', 'Plan achieved', s.reach === null ? '–' : pct(s.reach, 0))}${figure(s.rate === null ? 't-slate' : bad ? 't-rose' : 't-mint', bad ? 'alert' : 'check', `Defect rate${target ? `, target ${pct(target)}` : ''}`, s.rate === null ? '–' : pct(s.rate, 2))}</dl>
+  <h3>Plan and actual this week</h3><p class="hint">Select a cell to enter the plan, output and defects for that day.</p>
+  <div class="scroll"><table class="week"><thead><tr><th class="name">Line</th>${week.map((d) => `<th class="${d === ui.day ? 'sel' : ''}">${weekday(d)} ${dm(d)}</th>`).join('')}</tr></thead><tbody>${lines.filter((l) => !ui.line || l.id === ui.line).map((l) => `<tr><td class="name">${esc(l.name)}</td>${week.map((d) => { const r = rec(d, l.id), q = r && summarize([r]); return `<td class="${d === ui.day ? 'sel' : ''}"><button data-act="daily" data-id="${esc(l.id)}" data-day="${d}" aria-label="${esc(l.name)}, ${dm(d)}">${r ? `<strong>${hasActual(r) ? fmt(r.actual) : '–'}</strong><small>Plan ${fmt(r.plan)}</small>${q.rate !== null ? `<small class="${target && q.rate > target ? 'late' : ''}">Defects ${pct(q.rate, 2)}</small>` : ''}` : '<span class="muted">Enter</span>'}</button></td>`; }).join('')}</tr>`).join('')}</tbody></table></div>
+  <div class="charts"><section><h3>Output, last 14 days</h3><p class="legend"><span class="k t-blue">Actual</span><span class="k plan">Plan</span></p><svg id="c-out" class="chart" role="img" aria-label="Actual output compared with plan over 14 days"></svg></section>
+  <section><h3>Defect rate, last 14 days</h3><p class="legend"><span class="k rate t-lilac">Defect rate</span>${target ? '<span class="k over t-rose">Above target</span>' : ''}</p><svg id="c-rate" class="chart" role="img" aria-label="Defect rate over 14 days"></svg></section></div>
+  <h3>Defect types, last 14 days</h3>${defectBars()}<details><summary>View the 14-day figures as a table</summary><div class="scroll"><table><thead><tr><th class="name">Date</th><th>Plan</th><th>Actual</th><th>Defects</th><th>Defect rate</th><th>Downtime (min)</th></tr></thead><tbody>${series().map((p) => `<tr><td class="name">${dm(p.d)}</td><td>${fmt(p.plan)}</td><td>${p.count ? fmt(p.actual) : '–'}</td><td>${p.count ? fmt(p.defects) : '–'}</td><td>${p.rate === null ? '–' : pct(p.rate, 2)}</td><td>${fmt(p.down)}</td></tr>`).join('')}</tbody></table></div></details>`;
 }
 function series() {
   const all = store.all('daily').filter((r) => !ui.line || r.lineId === ui.line);
@@ -84,16 +85,16 @@ function defectBars() {
   const from = addDays(ui.day, -13), sum = {};
   for (const r of store.all('daily')) if (r.date >= from && r.date <= ui.day && (!ui.line || r.lineId === ui.line)) for (const [k, n] of Object.entries(r.defects ?? {})) sum[k] = (sum[k] ?? 0) + num(n);
   const list = Object.entries(sum).filter(([, n]) => n).sort((a, b) => b[1] - a[1]), max = list[0]?.[1];
-  return list.length ? `<ul class="hbars">${list.map(([k, n]) => `<li><span>${esc(k)}</span><div><i style="width:${(n / max) * 100}%"></i><b>${fmt(n)}</b></div></li>`).join('')}</ul>` : '<p class="muted">Chưa có lỗi nào được nhập.</p>';
+  return list.length ? `<ul class="hbars">${list.map(([k, n]) => `<li><span>${esc(k)}</span><div><i style="width:${(n / max) * 100}%"></i><b>${fmt(n)}</b></div></li>`).join('')}</ul>` : '<p class="muted">No defects entered yet.</p>';
 }
 export function editDaily(lineId, day) {
   const id = `${day}_${lineId}`, old = store.get('daily', id), tag = tagFor('daily', id), prev = old ?? store.all('daily').filter((r) => r.lineId === lineId && r.date < day).sort((a, b) => (a.date < b.date ? 1 : -1))[0];
   const types = [...new Set([...(store.project.defectTypes ?? []), ...Object.keys(old?.defects ?? {})])];
-  form({ title: `${lineName(lineId)}, ngày ${dmy(day)}`, fields: [
-    { name: 'model', label: 'Mã sản phẩm', value: prev?.model, half: true }, { name: 'plan', label: 'Kế hoạch', type: 'number', value: old?.plan ?? '', required: true, half: true },
-    { name: 'actual', label: 'Thực tế (gồm cả hàng lỗi)', type: 'number', value: old?.actual ?? '', half: true }, { name: 'downtime', label: 'Dừng máy (phút)', type: 'number', value: old?.downtime ?? 0, half: true },
-    ...types.map((t, i) => ({ name: `d${i}`, label: `Lỗi: ${t}`, type: 'number', value: old?.defects?.[t] ?? '', half: true })), { name: 'note', label: 'Ghi chú', type: 'area', value: old?.note, rows: 2 }],
-  check: (v) => { const n = types.reduce((s, _, i) => s + num(v[`d${i}`]), 0); if (n && v.actual === '') return 'Hãy nhập sản lượng thực tế trước khi nhập lỗi.'; return n > num(v.actual) ? 'Số lỗi đang lớn hơn sản lượng thực tế.' : ''; },
+  form({ title: `${lineName(lineId)}, ${dmy(day)}`, fields: [
+    { name: 'model', label: 'Product code', value: prev?.model, half: true }, { name: 'plan', label: 'Plan', type: 'number', value: old?.plan ?? '', required: true, half: true },
+    { name: 'actual', label: 'Actual (including defects)', type: 'number', value: old?.actual ?? '', half: true }, { name: 'downtime', label: 'Downtime (min)', type: 'number', value: old?.downtime ?? 0, half: true },
+    ...types.map((t, i) => ({ name: `d${i}`, label: `Defects: ${t}`, type: 'number', value: old?.defects?.[t] ?? '', half: true })), { name: 'note', label: 'Notes', type: 'area', value: old?.note, rows: 2 }],
+  check: (v) => { const n = types.reduce((s, _, i) => s + num(v[`d${i}`]), 0); if (n && v.actual === '') return 'Enter the actual output before entering defects.'; return n > num(v.actual) ? 'Defects are higher than the actual output.' : ''; },
   onSave: (v, force) => store.save('daily', { id, date: day, lineId, model: v.model, plan: num(v.plan), actual: v.actual === '' ? null : num(v.actual), downtime: num(v.downtime), note: v.note, defects: Object.fromEntries(types.map((t, i) => [t, num(v[`d${i}`])]).filter(([, n]) => n)) }, tag(force)),
   onDelete: old ? () => store.remove('daily', id, tag()) : null });
 }
@@ -104,7 +105,7 @@ export function drawCharts(root) {
   const setup = (id, top, label) => {
     const svg = root.querySelector(id); if (!svg) return null;
     const W = svg.clientWidth || 340, H = 210, L = 46, R = 10, T = 14, B = 26, step = (W - L - R) / data.length, y = (v) => T + (H - T - B) * (1 - v / top);
-    svg.setAttribute('viewBox', `0 0 ${W} ${H}`); const every = step < 30 ? 3 : step < 48 ? 2 : 1;
+    svg.setAttribute('viewBox', `0 0 ${W} ${H}`); const every = step < 30 ? 3 : step < 56 ? 2 : 1;
     const grid = [0, 0.5, 1].map((k) => `<line class="grid" x1="${L}" x2="${W - R}" y1="${y(top * k)}" y2="${y(top * k)}"/><text x="${L - 6}" y="${y(top * k) + 4}" text-anchor="end">${label(top * k)}</text>`).join('') + data.map((p, i) => ((13 - i) % every ? '' : `<text x="${L + step * (i + 0.5)}" y="${H - 7}" text-anchor="middle">${dm(p.d)}</text>`)).join('');
     return { svg, W, H, L, R, T, B, step, y, grid, x: (i) => L + step * (i + 0.5) };
   };
@@ -117,11 +118,11 @@ export function drawCharts(root) {
   const b = setup('#c-rate', niceMax(Math.max(target * 1.15, ...data.map((p) => p.rate ?? 0))), (v) => pct(v, 2));
   if (b) {
     const pts = data.map((p, i) => ({ ...p, i })).filter((p) => p.rate !== null), end = pts.at(-1);
-    b.svg.innerHTML = b.grid + (target ? `<line class="target" x1="${b.L}" x2="${b.W - b.R}" y1="${b.y(target)}" y2="${b.y(target)}"/><text x="${b.L + 4}" y="${b.y(target) - 5}">Mục tiêu ${pct(target)}</text>` : '') + (pts.length ? `<path class="linef" d="M${pts.map((p) => `${b.x(p.i)} ${b.y(p.rate)}`).join('L')}"/><circle class="dotf" cx="${b.x(end.i)}" cy="${b.y(end.rate)}" r="5"/>` : '') + hits(b);
+    b.svg.innerHTML = b.grid + (pts.length > 1 ? `<path class="areaf" d="M${b.x(pts[0].i)} ${b.y(0)}L${pts.map((p) => `${b.x(p.i)} ${b.y(p.rate)}`).join('L')}L${b.x(end.i)} ${b.y(0)}z"/>` : '') + (target ? `<line class="target" x1="${b.L}" x2="${b.W - b.R}" y1="${b.y(target)}" y2="${b.y(target)}"/><text x="${b.L + 4}" y="${b.y(target) - 5}">Target ${pct(target)}</text>` : '') + (pts.length ? `<path class="linef" d="M${pts.map((p) => `${b.x(p.i)} ${b.y(p.rate)}`).join('L')}"/>${pts.map((p) => `<circle class="dotf${target && p.rate > target ? ' over' : ''}" cx="${b.x(p.i)}" cy="${b.y(p.rate)}" r="${p === end ? 5 : 3.5}"/>`).join('')}` : '') + hits(b);
   }
   const tip = document.getElementById('tip');
   for (const c of [a, b]) if (c) {
-    c.svg.onpointermove = (e) => { const i = e.target.dataset?.i; if (i === undefined) return; const p = data[i]; tip.innerHTML = `<b>${weekday(p.d)} ${dm(p.d)}</b><br>Kế hoạch ${fmt(p.plan)}<br>Thực tế ${p.count ? fmt(p.actual) : 'chưa nhập'}<br>Tỉ lệ lỗi ${p.rate === null ? '–' : pct(p.rate, 2)}${target ? `, mục tiêu ${pct(target)}` : ''}`; tip.hidden = false; tip.style.left = `${clamp(e.clientX + 12, 8, innerWidth - tip.offsetWidth - 8)}px`; tip.style.top = `${Math.max(8, e.clientY - tip.offsetHeight - 12)}px`; };
+    c.svg.onpointermove = (e) => { const i = e.target.dataset?.i; if (i === undefined) return; const p = data[i]; tip.innerHTML = `<b>${weekday(p.d)} ${dm(p.d)}</b><br>Plan ${fmt(p.plan)}<br>Actual ${p.count ? fmt(p.actual) : 'not entered'}<br>Defect rate ${p.rate === null ? '–' : pct(p.rate, 2)}${target ? `, target ${pct(target)}` : ''}`; tip.hidden = false; tip.style.left = `${clamp(e.clientX + 12, 8, innerWidth - tip.offsetWidth - 8)}px`; tip.style.top = `${Math.max(8, e.clientY - tip.offsetHeight - 12)}px`; };
     c.svg.onpointerleave = () => { tip.hidden = true; };
   }
 }
