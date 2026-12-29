@@ -15,15 +15,16 @@ export function dataView(cfg) {
   return `<div class="bar"><h2>Data</h2></div>
   <p class="state">${demo ? 'You are viewing <b>sample data</b>, stored only in this browser.' : `Connected to <b>${esc(store.adapter?.label)}</b>. All changes are saved to this folder.`}</p>
   ${store.problems.length ? `<div class="warn"><b>${store.problems.length} file(s) could not be read or are duplicated.</b> This usually happens when two people edit at the same time. Open the folder to check: ${store.problems.slice(0, 5).map(esc).join(', ')}</div>` : ''}
-  <section class="panel"><h3>Connect a SharePoint folder</h3>
-    <label><span>1. Paste the folder sharing link</span><input type="url" id="link" data-change="link" value="${esc(ui.link)}" placeholder="https://company.sharepoint.com/:f:/…" autocomplete="off"></label>
+  <section class="panel"><h3>Data folder on this computer</h3>
+    <p>Choose a folder and allow the app to read and write. It can be any local folder, or one synced by OneDrive so your team shares the same data. No link is needed.</p>
+    <p class="acts"><button class="primary" data-act="pick"${can ? '' : ' disabled'}>Choose folder</button>${ui.waiting ? `<button data-act="reconnect">Reopen “${esc(ui.waiting.name)}”</button>` : ''}${demo ? '' : '<button data-act="disconnect">Disconnect</button>'}</p>
+    ${can ? '' : '<p class="muted">This needs Chrome or Edge on a computer, with the app open in its own tab. Previews and phones can only use sample data.</p>'}
+    ${ui.note ? `<p class="err" role="alert">${esc(ui.note)}</p>` : ''}
+    <details${ui.link || cfg.clientId ? ' open' : ''}><summary>Use a SharePoint sharing link (optional)</summary>
+    <label><span>Folder sharing link</span><input type="url" id="link" data-change="link" value="${esc(ui.link)}" placeholder="https://company.sharepoint.com/:f:/…" autocomplete="off"></label>
     ${parsed && !parsed.ok ? `<p class="err">${esc(parsed.error)}</p>` : ''}
     ${parsed?.ok ? `<p class="ok">The folder link is valid. <a href="${esc(parsed.url)}" target="_blank" rel="noopener noreferrer">Open folder</a></p>${parsed.personal ? '<p class="warn">This is a personal OneDrive. If that account is locked, the whole team loses the data. Use a folder in a shared site instead.</p>' : ''}` : ''}
-    ${cfg.clientId ? `<p><button class="primary" data-act="graph"${parsed?.ok ? '' : ' disabled'}>2. Sign in to Microsoft and connect</button></p>` : `<p>2. On the SharePoint page that opens, select <b>Sync</b> or <b>Add shortcut to OneDrive</b>. The folder will appear in File Explorer.</p>
-    <p>3. Choose that same folder and allow the app to read and write.</p>`}
-    <p><button class="${cfg.clientId ? '' : 'primary'}" data-act="pick"${can ? '' : ' disabled'}>Choose synced folder</button> ${ui.waiting ? `<button data-act="reconnect">Reopen “${esc(ui.waiting.name)}”</button>` : ''} ${demo ? '' : '<button data-act="disconnect">Disconnect</button>'}</p>
-    ${can ? '' : '<p class="muted">This step needs Chrome or Edge on a computer, with the app open in its own tab. Previews and phones can only use sample data.</p>'}
-    ${ui.note ? `<p class="err" role="alert">${esc(ui.note)}</p>` : ''}</section>
+    ${cfg.clientId ? `<p><button data-act="graph"${parsed?.ok ? '' : ' disabled'}>Sign in to Microsoft and connect</button></p>` : '<p>Open the link, then select <b>Sync</b> or <b>Add shortcut to OneDrive</b>. The folder will appear in File Explorer, and you can pick it with <b>Choose folder</b> above.</p>'}</details></section>
   <section class="panel two"><div><h3>Who are you?</h3><label><span>Name recorded with your edits</span><select id="me" data-change="me">${options(people('Not selected'), store.me)}</select></label></div>
   <div><h3>Project</h3><p>${esc(p.name)}<br><span class="muted">Defect types: ${esc((p.defectTypes ?? []).join(', ') || 'not set')}. Target defect rate: ${pct(p.defectTarget, 2)}</span></p><button data-act="project">Edit project details</button></div></section>
   <section class="panel two"><div><h3>Members</h3><ul class="chips">${people_.map((m) => `<li><button data-act="member" data-id="${esc(m.id)}">${avatar(m, true)}${esc(m.name)}<small>${esc(m.role)}</small></button></li>`).join('')}</ul><button data-act="member">Add member</button></div>

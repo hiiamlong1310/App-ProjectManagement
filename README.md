@@ -15,7 +15,7 @@ Settings > Pages > Deploy from a branch > `main` / root. Repo private cần gói
 Trang Pages ai có địa chỉ cũng mở được, nhưng chỉ thấy dữ liệu mẫu nếu không có quyền vào thư mục.
 
 ## Hai cách kết nối dữ liệu
-1. **Thư mục đã đồng bộ (không cần IT đăng ký app).** Dán link, mở thư mục, bấm Đồng bộ hoặc Thêm lối tắt vào OneDrive, rồi chọn thư mục đó trong app. Cần Chrome hoặc Edge trên máy tính.
+1. **Thư mục trên máy (không cần link, không cần IT đăng ký app).** Vào Data, bấm Choose folder rồi chọn thư mục. Muốn cả nhóm dùng chung thì chọn thư mục được OneDrive đồng bộ. Cần Chrome hoặc Edge trên máy tính.
 2. **Đăng nhập Microsoft (cần IT).** IT đăng ký app loại Single-page application trong Microsoft Entra, redirect URI là `https://<địa chỉ app>/auth.html`, quyền delegated `Files.ReadWrite.All`. Điền `clientId` và `tenant` vào `config.js`. Khi đó chỉ cần dán link và đăng nhập. Phần này mới kiểm tra với máy chủ giả, chưa chạy với Microsoft thật.
 
 Chỉ có link thì chưa đủ để đọc ghi: Microsoft Graph luôn yêu cầu đăng nhập với OneDrive for Business và SharePoint.
