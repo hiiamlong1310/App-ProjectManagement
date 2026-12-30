@@ -1,5 +1,5 @@
 // Bộ nhớ chung của app: đọc từ nơi lưu, giữ bản sao trong bộ nhớ, báo khi có thay đổi.
-export const COLLECTIONS = ['settings', 'members', 'lines', 'tasks', 'updates', 'equipment', 'eqlog', 'daily'];
+export const COLLECTIONS = ['settings', 'members', 'tasks', 'updates'];
 
 export class Store extends EventTarget {
   adapter = null; me = ''; problems = []; lastSync = null;
@@ -52,7 +52,7 @@ export class Store extends EventTarget {
     this.#data[coll].delete(id);
     this.dispatchEvent(new Event('change'));
   }
-  get project() { return { id: 'project', name: 'New project', defectTypes: [], defectTarget: 1, ...this.get('settings', 'project') }; }
+  get project() { return { id: 'project', name: 'New project', ...this.get('settings', 'project') }; }
   export() { return Object.fromEntries(COLLECTIONS.map((c) => [c, this.all(c)])); }
 }
 export const store = new Store();

@@ -5,28 +5,35 @@ import { parseShareLink } from './link.js';
 import { DemoAdapter } from './adapters/demo.js';
 import { FolderAdapter, folderSupported, pickFolder, rememberFolder, recallFolder, forgetFolder } from './adapters/folder.js';
 import { GraphAdapter, signIn } from './adapters/graph.js';
+import { SupabaseAdapter } from './adapters/supabase.js';
 import { toast, message, quick } from './ui.js';
+import { access } from './access.js';
+import * as auth from './auth.js';
+import { gate } from './views/login.js';
 import { icon } from './icons.js';
 import * as T from './views/tasks.js';
-import * as F from './views/factory.js';
 import * as D from './views/data.js';
 
+// Có cấu hình Supabase thì bắt buộc đăng nhập. Bản offline mở từ ổ đĩa không có mạng nên không dùng.
+const team = !!cfg.supabase?.url && location.protocol !== 'file:';
+document.body.classList.toggle('locked', team);
 const view = document.getElementById('view'), nav = document.getElementById('nav'), conn = document.getElementById('conn'), dlg = document.getElementById('dlg');
-const VIEWS = { today: ['Today', T.todayView], kanban: ['Kanban', T.kanbanView, T.bindKanban], gantt: ['Gantt', T.ganttView, T.bindGantt], layout: ['Layout', F.layoutView, F.bindLayout], production: ['Production', F.productionView, F.drawCharts], data: ['Data', () => D.dataView(cfg)] };
-const NAV_TONE = { today: 'butter', kanban: 'blue', gantt: 'lilac', layout: 'mint', production: 'peach' };
+const VIEWS = { today: ['Today', T.todayView], kanban: ['Kanban', T.kanbanView, T.bindKanban], gantt: ['Gantt', T.ganttView, T.bindGantt], data: team ? ['Settings', D.teamView] : ['Data', () => D.dataView(cfg)] };
+const NAV_TONE = { today: 'butter', kanban: 'blue', gantt: 'lilac' };
 nav.innerHTML = Object.entries(NAV_TONE).map(([k, tone]) => `<a href="#${k}"><span class="tile t-${tone}">${icon(k)}</span>${VIEWS[k][0]}</a>`).join('');
-conn.querySelector('.tile').innerHTML = icon('data');
+conn.querySelector('.tile').innerHTML = icon(team ? 'users' : 'data'); conn.querySelector('b').textContent = VIEWS.data[0];
 const mark = (a, on) => { if (on) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current'); };
 let busy = false, pending = false, shown = null;
 const setBusy = (v) => { busy = v; if (!v && pending) setTimeout(render); };
 const current = () => { const k = location.hash.slice(1); return VIEWS[k] ? k : 'today'; };
 
 function render() {
+  if (!store.adapter) return; // còn ở cổng đăng nhập
   if (busy) { pending = true; return; }
   pending = false;
   const key = current(), [, draw, bind] = VIEWS[key], same = key === shown;
   const focus = same && view.contains(document.activeElement) ? document.activeElement.id : '';
-  const inner = ['#gantt', '.board', '.floorwrap', '.scroll'].map((s) => [s, same ? view.querySelector(s) : null]).map(([s, el]) => [s, el?.scrollLeft, el?.scrollTop]);
+  const inner = ['#gantt', '.board', '.scroll'].map((s) => [s, same ? view.querySelector(s) : null]).map(([s, el]) => [s, el?.scrollLeft, el?.scrollTop]);
   // Mỗi lần vẽ dùng một khung mới để các sự kiện cũ không cộng dồn.
   const box = document.createElement('div'); box.className = `v-${key}`; box.innerHTML = draw(); view.replaceChildren(box);
   bind?.(box, setBusy);
@@ -39,7 +46,7 @@ function render() {
 function header(error) {
   conn.className = error ? 'bad' : store.adapter?.kind ?? '';
   mark(conn, current() === 'data');
-  document.getElementById('conn-text').textContent = error ? 'Disconnected' : store.adapter?.kind === 'demo' ? 'Sample data' : store.problems.length ? 'Files need checking' : 'Connected';
+  document.getElementById('conn-text').textContent = error ? 'Disconnected' : store.adapter?.kind === 'demo' ? 'Sample data' : team ? (D.waiting() ? `${D.waiting()} to approve` : store.get('members', access.memberId)?.name ?? access.email) : store.problems.length ? 'Files need checking' : 'Connected';
   conn.title = error ? message(error) : store.adapter?.label ?? '';
 }
 async function connect(adapter, after) {
@@ -57,10 +64,8 @@ async function openFolder(handle) {
 const actions = {
   'task-new': () => T.editTask(), task: (d) => T.editTask(d.id), update: (d) => T.dailyUpdate(d.id),
   day: (d) => { T.ui.day = addDays(T.ui.day, Number(d.n)); render(); }, zoom: (d) => { T.ui.zoom = d.n; shown = null; render(); },
-  fday: (d) => { F.ui.day = addDays(F.ui.day, Number(d.n)); render(); },
-  'layout-edit': () => { F.ui.edit = !F.ui.edit; render(); }, 'eq-new': () => F.editEquipment(), 'eq-edit': (d) => F.editEquipment(d.id), 'eq-status': (d) => F.editStatus(d.id),
-  'img-del': () => quick(() => store.save('settings', { id: 'layout', image: '' }), 'Image removed'), daily: (d) => F.editDaily(d.id, d.day),
-  member: (d) => D.editMember(d.id), lineitem: (d) => D.editLine(d.id), project: () => D.editProject(),
+  account: (d) => D.editAccount(d.id), approve: (d) => D.approve(d.id), 'send-code': (d) => D.sendCode(d.id), password: () => D.changePassword(), signout: async () => { await auth.signOut(); location.reload(); },
+  member: (d) => D.editMember(d.id), project: () => D.editProject(),
   pick: async () => { let h; try { h = await pickFolder(); } catch (e) { if (e.name !== 'AbortError') { D.ui.note = message(e); render(); } return; } await openFolder(h); },
   reconnect: () => openFolder(D.ui.waiting),
   graph: async () => { const p = parseShareLink(D.ui.link); if (!p.ok) return; let a; try { a = await GraphAdapter.open(await signIn(cfg), p.url); } catch (e) { D.ui.note = message(e); render(); return; } await connect(a); },
@@ -73,26 +78,45 @@ const actions = {
   },
 };
 const changes = {
-  member: (v) => { T.ui.member = v; render(); }, day: (v) => { if (isDate(v)) T.ui.day = v; render(); }, fday: (v) => { if (isDate(v)) F.ui.day = v; render(); }, line: (v) => { F.ui.line = v; render(); },
-  status: (v, d) => T.setStatus(d.id, v), me: (v) => { setMe(v); render(); }, 'layout-img': (_, __, el) => F.setLayoutImage(el.files[0]),
+  member: (v) => { T.ui.member = v; render(); }, day: (v) => { if (isDate(v)) T.ui.day = v; render(); },
+  'auto-approve': (_, __, el) => D.setAutoApprove(el.checked), status: (v, d) => T.setStatus(d.id, v), me: (v) => { setMe(v); render(); },
   link: (v) => { const p = parseShareLink(v); D.ui.link = p.ok ? p.url : v.trim(); D.saveLink(p.ok ? p.url : ''); render(); },
 };
 view.addEventListener('click', (e) => { const b = e.target.closest('[data-act]'); if (b && !b.disabled) actions[b.dataset.act]?.(b.dataset); });
 view.addEventListener('change', (e) => { const k = e.target.dataset?.change; if (k) changes[k]?.(e.target.value, e.target.dataset, e.target); });
-addEventListener('hashchange', render);
-let rt; addEventListener('resize', () => { clearTimeout(rt); rt = setTimeout(() => { if (current() === 'production') F.drawCharts(view); }, 150); });
+addEventListener('hashchange', () => { render(); if (team && store.adapter && current() === 'data') D.loadAccounts().then(render, () => {}); });
 store.addEventListener('change', render); store.addEventListener('sync', () => header());
 
 // Tự tải thay đổi của người khác khi app đang mở.
 async function sync() {
   if (document.hidden || busy || store.adapter?.kind === 'demo') return;
-  try { await store.refresh(); } catch (e) { header(e); }
+  try { if (team) await checkAccount(); await store.refresh(); } catch (e) { header(e); }
+}
+// Admin có thể đổi quyền hoặc khóa tài khoản khi app đang mở, nên cứ 5 phút hỏi lại một lần.
+let checked = Date.now();
+async function checkAccount() {
+  if (Date.now() - checked < 3e5) return;
+  const { account } = await auth.whoAmI(); checked = Date.now();
+  if (!account) location.reload();
+  else { Object.assign(access, account); await D.loadAccounts(); render(); }
+}
+async function startTeam() {
+  let client, error = auth.checkConfig(cfg.supabase);
+  try { if (!error) client = await auth.openClient(cfg.supabase); } catch (e) { error = message(e); }
+  const box = document.createElement('div'); view.replaceChildren(box);
+  for (;;) {
+    Object.assign(access, await gate(box, { error }));
+    try { await store.use(new SupabaseAdapter(client)); await D.loadAccounts(); break; } catch (e) { box.innerHTML = '<div class="gate"><div class="panel"><h2>Could not load the data</h2><p class="err" role="alert"></p><button class="primary">Try again</button></div></div>'; box.querySelector('.err').textContent = message(e); await new Promise((ok) => { box.querySelector('button').onclick = ok; }); }
+  }
+  store.me = access.memberId;
+  auth.onSignedOut(() => location.reload());
+  document.body.classList.remove('locked');
 }
 setInterval(sync, 20000); document.addEventListener('visibilitychange', sync);
 
-await store.use(new DemoAdapter());
-setMe(readMe());
-if (folderSupported()) {
+if (team) await startTeam();
+else { await store.use(new DemoAdapter()); setMe(readMe()); }
+if (!team && folderSupported()) {
   const h = await recallFolder().catch(() => null);
   if (h) {
     if ((await h.queryPermission({ mode: 'readwrite' }).catch(() => '')) === 'granted') await connect(new FolderAdapter(h));

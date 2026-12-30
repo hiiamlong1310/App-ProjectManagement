@@ -1,7 +1,7 @@
 # Quản lý dự án
 
-Web app tĩnh: tiến độ hàng ngày của từng người, Kanban, Gantt, layout thiết bị, kế hoạch sản xuất và tỉ lệ lỗi.
-Giao diện app dùng tiếng Anh. Mã nguồn không chứa dữ liệu. Dữ liệu nằm trong thư mục SharePoint của công ty.
+Web app tĩnh: tiến độ hàng ngày của từng người, Kanban và Gantt.
+Giao diện app dùng tiếng Anh. Mã nguồn không chứa dữ liệu. Dữ liệu nằm trong Supabase của nhóm, hoặc trong thư mục SharePoint nếu không dùng Supabase.
 
 ## Giao diện
 Màu pastel khai báo ở đầu `css/app.css` (mỗi tông có 3 mức: nền, mảng màu, chữ), icon ở `js/icons.js`. Có sẵn chế độ tối theo cài đặt của máy.
@@ -12,15 +12,19 @@ Kiểm tra tự động: `npm test`.
 
 ## Đưa lên GitHub Pages
 Settings > Pages > Deploy from a branch > `main` / root. Repo private cần gói GitHub trả phí để dùng Pages.
-Trang Pages ai có địa chỉ cũng mở được, nhưng chỉ thấy dữ liệu mẫu nếu không có quyền vào thư mục.
+Trang Pages ai có địa chỉ cũng mở được, nhưng chỉ thấy dữ liệu mẫu hoặc cổng đăng nhập.
 
-## Hai cách kết nối dữ liệu
+## Đăng nhập và cơ sở dữ liệu Supabase
+Điền `supabase.url` và `supabase.key` trong `config.js` thì app bắt buộc đăng nhập. Ai cũng tự đăng ký được, admin duyệt rồi mới xem được dữ liệu. App phân quyền Admin, Supervisor, Member và dùng chung một cơ sở dữ liệu. Để trống thì app chạy như cũ với dữ liệu mẫu hoặc thư mục trên máy.
+Cách cài đặt từng bước: [supabase/README.md](supabase/README.md). File đính kèm được lưu dưới dạng link trong công việc và báo cáo ngày.
+
+## Hai cách kết nối dữ liệu khi không dùng Supabase
 1. **Thư mục trên máy (không cần link, không cần IT đăng ký app).** Vào Data, bấm Choose folder rồi chọn thư mục. Muốn cả nhóm dùng chung thì chọn thư mục được OneDrive đồng bộ. Cần Chrome hoặc Edge trên máy tính.
 2. **Đăng nhập Microsoft (cần IT).** IT đăng ký app loại Single-page application trong Microsoft Entra, redirect URI là `https://<địa chỉ app>/auth.html`, quyền delegated `Files.ReadWrite.All`. Điền `clientId` và `tenant` vào `config.js`. Khi đó chỉ cần dán link và đăng nhập. Phần này mới kiểm tra với máy chủ giả, chưa chạy với Microsoft thật.
 
 Chỉ có link thì chưa đủ để đọc ghi: Microsoft Graph luôn yêu cầu đăng nhập với OneDrive for Business và SharePoint.
 
 ## Dữ liệu được lưu thế nào
-Mỗi bản ghi là một file JSON: `tasks/`, `updates/`, `daily/`, `equipment/`, `eqlog/`, `members/`, `lines/`, `settings/`.
+Mỗi bản ghi là một file JSON: `tasks/`, `updates/`, `members/`, `settings/`.
 App tự đọc lại mỗi 20 giây và báo khi có người vừa sửa cùng mục. Nếu hai máy sửa cùng mục trước khi OneDrive đồng bộ kịp, OneDrive có thể tạo bản sao file, và app sẽ báo trong mục Data.
-"Who are you?" chỉ để ghi tên, không phải đăng nhập. Ai có quyền sửa thư mục đều sửa được mọi mục.
+Khi không dùng Supabase, "Who are you?" chỉ để ghi tên, không phải đăng nhập. Ai có quyền sửa thư mục đều sửa được mọi mục.

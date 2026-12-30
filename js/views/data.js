@@ -1,17 +1,90 @@
-import { esc, newId, num, pct } from '../util.js';
+import { esc, newId } from '../util.js';
 import { store } from '../store.js';
 import { parseShareLink } from '../link.js';
 import { folderSupported } from '../adapters/folder.js';
-import { form, options, people, tagFor, avatar } from '../ui.js';
+import { form, options, people, tagFor, avatar, pill, message, toast } from '../ui.js';
+import { access, isAdmin, isManager, ROLES } from '../access.js';
+import { nameOf } from '../model.js';
+import * as auth from '../auth.js';
 
 const LINK = 'pm-link';
 export const savedLink = () => { try { return localStorage.getItem(LINK) ?? ''; } catch { return ''; } };
 export const saveLink = (v) => { try { if (v) localStorage.setItem(LINK, v); else localStorage.removeItem(LINK); } catch { /* không lưu được cũng không sao */ } };
-export const ui = { link: savedLink(), note: '', waiting: null };
+export const ui = { link: savedLink(), note: '', waiting: null, accounts: [] };
+
+/* Màn hình Settings khi dùng Supabase: tài khoản của mình, danh sách tài khoản (chỉ admin) và các danh mục. */
+const TONE = { admin: 't-lilac', supervisor: 't-blue', member: 't-mint' };
+export async function loadAccounts() { ui.accounts = isAdmin() ? await auth.listAccounts() : []; }
+const sorted = (coll) => store.all(coll).sort((a, b) => a.name.localeCompare(b.name, 'vi'));
+export function teamView() {
+  const p = store.project, me = store.get('members', access.memberId), edit = isManager();
+  const chip = (act, x, html) => `<li>${edit ? `<button data-act="${act}" data-id="${esc(x.id)}">${html}</button>` : `<span>${html}</span>`}</li>`;
+  return `<div class="bar"><h2>Settings</h2></div>
+  <section class="panel me">${avatar(me)}<div><h3>${esc(me?.name ?? access.email)}</h3><p>${esc(access.email)} ${pill(TONE[access.role], nameOf(ROLES, access.role))}</p></div><p class="acts"><button data-act="password">Change password</button><button data-act="signout">Sign out</button></p></section>
+  ${isAdmin() ? `<section class="panel"><div class="bar"><h3>Accounts</h3><button class="primary" data-act="account">Add account</button></div>
+    <p class="muted">Anyone can create an account from the sign-in screen. ${access.autoApprove ? 'New people get in right away as Member.' : 'New people see nothing until you approve them.'} You can also add someone yourself, and they get a code by email.</p>
+    <label class="check"><input type="checkbox" id="auto-approve" data-change="auto-approve"${access.autoApprove ? ' checked' : ''}> Let new people in without approval</label>
+    ${access.autoApprove ? '<p class="warn">Anyone on the internet who finds this page can register and read all project data.</p>' : ''}
+    ${ui.note ? `<p class="err" role="alert">${esc(ui.note)}</p>` : ''}
+    <div class="scroll"><table><thead><tr><th>Name</th><th>Email</th><th>Access level</th><th>Status</th><th aria-label="Actions"></th></tr></thead><tbody>${ui.accounts.map((a) => `<tr><td><button class="link" data-act="account" data-id="${esc(a.email)}">${esc(store.get('members', a.member_id)?.name ?? a.name ?? a.email)}</button></td><td>${esc(a.email)}</td><td>${pill(TONE[a.role], nameOf(ROLES, a.role))}</td><td class="nw">${a.pending ? pill('t-peach', 'Waiting', 'clock') : a.active ? (a.joined ? pill('t-mint', 'Active', 'check') : pill('t-butter', 'Invited', 'clock')) : pill('t-slate', 'Turned off')}</td><td class="nw">${a.pending ? `<button class="primary" data-act="approve" data-id="${esc(a.email)}">Approve</button>` : a.active ? `<button data-act="send-code" data-id="${esc(a.email)}">Send code</button>` : ''}</td></tr>`).join('')}</tbody></table></div>
+    <details><summary>What can each access level do?</summary><ul class="levels"><li>${pill(TONE.admin, 'Admin')} Everything, including adding accounts and changing access levels.</li><li>${pill(TONE.supervisor, 'Supervisor')} Tasks, schedule, members and project details.</li><li>${pill(TONE.member, 'Member')} Sees everything. Updates their own tasks and daily reports. Cannot delete.</li></ul></details></section>` : ''}
+  <section class="panel me project"><div><h3>Project</h3><p>${esc(p.name)}</p></div>${edit ? '<p class="acts"><button data-act="project">Rename project</button></p>' : ''}</section>
+  <section class="panel"><h3>Members</h3>${edit ? '<p class="muted">People you can assign tasks to. Everyone with an account is here already. Add someone here if they do not need to sign in.</p>' : ''}<ul class="chips">${sorted('members').map((m) => chip('member', m, `${avatar(m, true)}${esc(m.name)}<small>${esc(m.role)}</small>`)).join('')}</ul>${edit ? '<button data-act="member">Add member</button>' : ''}</section>
+  ${edit ? '<section class="panel"><h3>Backup</h3><p>Save all project data as one JSON file. The free database plan has no automatic backup, so do this regularly.</p><button data-act="export">Download backup</button></section>' : ''}`;
+}
+export const waiting = () => ui.accounts.filter((a) => a.pending).length;
+const changed = async () => { await loadAccounts(); await store.refresh(); store.dispatchEvent(new Event('change')); };
+export async function approve(email) {
+  const a = ui.accounts.find((x) => x.email === email); if (!a) return;
+  ui.note = '';
+  try { await auth.saveAccount({ email, name: a.name || email, title: '', role: 'member', active: true }); await changed(); toast(`${a.name || email} can now sign in as Member`); } catch (e) { ui.note = message(e); store.dispatchEvent(new Event('change')); }
+}
+export async function setAutoApprove(on) {
+  ui.note = '';
+  try { await auth.setAutoApprove(on); access.autoApprove = on; toast(on ? 'New people get in right away' : 'New people wait for approval'); } catch (e) { ui.note = message(e); }
+  store.dispatchEvent(new Event('change'));
+}
+export async function sendCode(email) {
+  ui.note = '';
+  try { await auth.sendCode(email); toast(`Code sent to ${email}`); } catch (e) { ui.note = `${email}: ${message(e)}`; store.dispatchEvent(new Event('change')); }
+}
+export function editAccount(email) {
+  const a = ui.accounts.find((x) => x.email === email), m = store.get('members', a?.member_id), self = email === access.email;
+  const taken = new Set(ui.accounts.map((x) => x.member_id)), free = sorted('members').filter((x) => !taken.has(x.id)), wait = !!a?.pending;
+  form({
+    title: wait ? 'Approve account' : a ? 'Edit account' : 'Add account', saveLabel: wait ? 'Approve' : a ? 'Save' : 'Add account', done: wait ? 'Account approved' : a ? 'Saved' : 'Account added',
+    fields: [
+      ...(a ? [{ type: 'html', html: `<p class="lead">${esc(a.email)}</p>` }] : [{ name: 'email', label: 'Email', type: 'email', value: '', required: true, auto: 'off' }]),
+      ...((!a || wait) && free.length ? [{ name: 'memberId', label: 'Person', type: 'select', options: [['', 'New person'], ...free.map((x) => [x.id, x.name])], value: '' }] : []),
+      { name: 'name', label: 'Name', value: m?.name ?? a?.name, required: true, half: true }, { name: 'title', label: 'Department or role', value: m?.role, half: true },
+      { name: 'role', label: 'Access level', type: 'select', options: [...ROLES].reverse(), value: a?.role ?? 'member', disabled: self },
+      ...(wait ? [] : a ? [{ name: 'active', label: 'Account is on. Turn off to block access without losing any data.', type: 'check', value: a.active, disabled: self }] : [{ name: 'send', label: 'Email this person a sign-in code now', type: 'check', value: true }]),
+    ],
+    onSave: async (v) => {
+      const to = (a?.email ?? v.email).toLowerCase();
+      // Thêm mới mà email đã có thì sẽ ghi đè quyền cũ, nên dừng lại hỏi.
+      if (!a && ui.accounts.some((x) => x.email === to) && !ui.justAdded?.has(to)) throw new Error('This email already has an account. Close this form and select the name in the list to edit it.');
+      await auth.saveAccount({ email: to, name: v.name, title: v.title, role: v.role, active: a && !wait ? v.active : true, memberId: v.memberId });
+      (ui.justAdded ??= new Set()).add(to); await changed();
+      if (v.send) await auth.sendCode(to).catch((e) => { throw new Error(`The account was added, but the code was not sent. ${message(e)}`); });
+    },
+    onDelete: a && !self ? async () => { await auth.removeAccount(a.email); ui.justAdded?.delete(a.email); await changed(); } : null,
+  });
+  const pick = document.getElementById('f-memberId');
+  if (pick) pick.onchange = () => { const x = store.get('members', pick.value); if (x) { document.getElementById('f-name').value = x.name; document.getElementById('f-title').value = x.role ?? ''; } };
+}
+export function changePassword() {
+  form({
+    title: 'Change password', saveLabel: 'Change password', done: 'Password changed',
+    fields: [{ name: 'old', label: 'Current password', type: 'password', required: true, auto: 'current-password' }, { name: 'next', label: 'New password, at least 8 characters', type: 'password', required: true, auto: 'new-password' }, { name: 'again', label: 'Repeat new password', type: 'password', required: true, auto: 'new-password' }],
+    check: (v) => (v.next.length < 8 ? 'The new password needs at least 8 characters.' : v.next !== v.again ? 'The two new passwords do not match.' : ''),
+    onSave: async (v) => { await auth.signIn(access.email, v.old).catch((e) => { throw e.code === 'invalid_credentials' ? new Error('The current password is wrong.') : e; }); await auth.setPassword(v.next); },
+  });
+}
 
 export function dataView(cfg) {
   const demo = store.adapter?.kind === 'demo', p = store.project, parsed = ui.link ? parseShareLink(ui.link) : null, can = folderSupported();
-  const people_ = store.all('members').sort((a, b) => a.name.localeCompare(b.name, 'vi')), lines = store.all('lines').sort((a, b) => a.name.localeCompare(b.name, 'vi'));
+  const people_ = store.all('members').sort((a, b) => a.name.localeCompare(b.name, 'vi'));
   return `<div class="bar"><h2>Data</h2></div>
   <p class="state">${demo ? 'You are viewing <b>sample data</b>, stored only in this browser.' : `Connected to <b>${esc(store.adapter?.label)}</b>. All changes are saved to this folder.`}</p>
   ${store.problems.length ? `<div class="warn"><b>${store.problems.length} file(s) could not be read or are duplicated.</b> This usually happens when two people edit at the same time. Open the folder to check: ${store.problems.slice(0, 5).map(esc).join(', ')}</div>` : ''}
@@ -26,21 +99,15 @@ export function dataView(cfg) {
     ${parsed?.ok ? `<p class="ok">The folder link is valid. <a href="${esc(parsed.url)}" target="_blank" rel="noopener noreferrer">Open folder</a></p>${parsed.personal ? '<p class="warn">This is a personal OneDrive. If that account is locked, the whole team loses the data. Use a folder in a shared site instead.</p>' : ''}` : ''}
     ${cfg.clientId ? `<p><button data-act="graph"${parsed?.ok ? '' : ' disabled'}>Sign in to Microsoft and connect</button></p>` : '<p>Open the link, then select <b>Sync</b> or <b>Add shortcut to OneDrive</b>. The folder will appear in File Explorer, and you can pick it with <b>Choose folder</b> above.</p>'}</details></section>
   <section class="panel two"><div><h3>Who are you?</h3><label><span>Name recorded with your edits</span><select id="me" data-change="me">${options(people('Not selected'), store.me)}</select></label></div>
-  <div><h3>Project</h3><p>${esc(p.name)}<br><span class="muted">Defect types: ${esc((p.defectTypes ?? []).join(', ') || 'not set')}. Target defect rate: ${pct(p.defectTarget, 2)}</span></p><button data-act="project">Edit project details</button></div></section>
-  <section class="panel two"><div><h3>Members</h3><ul class="chips">${people_.map((m) => `<li><button data-act="member" data-id="${esc(m.id)}">${avatar(m, true)}${esc(m.name)}<small>${esc(m.role)}</small></button></li>`).join('')}</ul><button data-act="member">Add member</button></div>
-  <div><h3>Production lines</h3><ul class="chips">${lines.map((l) => `<li><button data-act="lineitem" data-id="${esc(l.id)}">${esc(l.name)}</button></li>`).join('')}</ul><button data-act="lineitem">Add line</button></div></section>
+  <div><h3>Project</h3><p>${esc(p.name)}</p><button data-act="project">Rename project</button></div></section>
+  <section class="panel"><h3>Members</h3><ul class="chips">${people_.map((m) => `<li><button data-act="member" data-id="${esc(m.id)}">${avatar(m, true)}${esc(m.name)}<small>${esc(m.role)}</small></button></li>`).join('')}</ul><button data-act="member">Add member</button></section>
   <section class="panel"><h3>Backup</h3><p>Save all the data currently open as one JSON file.</p><button data-act="export">Download backup</button> ${demo ? '<button data-act="demo-reset">Reset sample data</button>' : ''}</section>`;
 }
 export function editMember(id) {
   const old = store.get('members', id), m = old ?? { id: newId('m'), name: '', role: '' }, tag = tagFor('members', m.id);
   form({ title: old ? 'Edit member' : 'Add member', fields: [{ name: 'name', label: 'Name', value: m.name, required: true }, { name: 'role', label: 'Department or role', value: m.role }], onSave: (v, f) => store.save('members', { ...m, ...v }, tag(f)), onDelete: old ? () => store.remove('members', m.id, tag()) : null });
 }
-export function editLine(id) {
-  const old = store.get('lines', id), l = old ?? { id: newId('l'), name: '' }, tag = tagFor('lines', l.id);
-  form({ title: old ? 'Edit line' : 'Add line', fields: [{ name: 'name', label: 'Line name', value: l.name, required: true }], onSave: (v, f) => store.save('lines', { ...l, ...v }, tag(f)), onDelete: old ? () => store.remove('lines', l.id, tag()) : null });
-}
 export function editProject() {
   const p = store.project, tag = tagFor('settings', 'project');
-  form({ title: 'Project details', fields: [{ name: 'name', label: 'Project name', value: p.name, required: true }, { name: 'defectTypes', label: 'Defect types, separated by commas', type: 'area', value: (p.defectTypes ?? []).join(', ') }, { name: 'defectTarget', label: 'Target defect rate (%)', type: 'number', step: 'any', value: p.defectTarget }],
-    onSave: (v, f) => store.save('settings', { ...p, name: v.name, defectTypes: [...new Set(v.defectTypes.split(/[,\n]/).map((s) => s.trim()).filter(Boolean))], defectTarget: num(v.defectTarget) }, tag(f)) });
+  form({ title: 'Rename project', fields: [{ name: 'name', label: 'Project name', value: p.name, required: true }], onSave: (v, f) => store.save('settings', { ...p, name: v.name }, tag(f)) });
 }

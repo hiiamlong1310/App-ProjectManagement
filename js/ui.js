@@ -1,4 +1,4 @@
-import { esc, num, clamp } from './util.js';
+import { esc, num, clamp, splitLinks, safeLink, linkName } from './util.js';
 import { store } from './store.js';
 import { icon } from './icons.js';
 
@@ -7,7 +7,6 @@ let toastTimer;
 export function toast(text) { const t = $('toast'); t.textContent = text; t.className = 'on'; clearTimeout(toastTimer); toastTimer = setTimeout(() => { t.className = ''; }, 3500); }
 export const options = (list, cur) => list.map(([v, l]) => `<option value="${esc(v)}"${String(v) === String(cur ?? '') ? ' selected' : ''}>${esc(l)}</option>`).join('');
 export const people = (blank = 'Unassigned') => [['', blank], ...store.all('members').sort((a, b) => a.name.localeCompare(b.name, 'vi')).map((m) => [m.id, m.name])];
-export const lineList = () => store.all('lines').sort((a, b) => a.name.localeCompare(b.name, 'vi'));
 
 // Các mảnh giao diện dùng chung. tone là một lớp màu trong app.css (t-blue, doing, stop...).
 export const pill = (tone, label, ic = '') => `<span class="pill ${esc(tone)}">${ic && icon(ic)}${esc(label)}</span>`;
@@ -20,8 +19,13 @@ export function avatar(m, small = false) {
   return `<span class="av${small ? ' sm' : ''} t-${tone}" aria-hidden="true">${esc([...(m?.id ? m.name.trim().split(/\s+/).at(-1) : '')][0]?.toLocaleUpperCase('vi') ?? '?')}</span>`;
 }
 
+export const linkList = (links) => { const ok = (Array.isArray(links) ? links : []).map(safeLink).filter(Boolean); return ok.length ? `<span class="links">${ok.map((u) => `<a href="${esc(u)}" target="_blank" rel="noopener noreferrer" title="${esc(u)}">${icon('link')}${esc(linkName(u))}</a>`).join('')}</span>` : ''; };
+// Ô dán link dùng chung cho công việc và báo cáo ngày.
+export const linkFields = (links, disabled = false) => [...(linkList(links) ? [{ type: 'html', html: linkList(links) }] : []), ...(disabled ? [] : [{ name: 'links', label: 'Links to files or reports (one per line)', type: 'area', rows: 2, value: (links ?? []).join('\n') }])];
+export const linkProblem = (text) => (splitLinks(text).every(safeLink) ? '' : 'Each link must start with https:// or http://');
+
 function field(f) {
-  const a = `id="f-${f.name}" name="${f.name}"${f.required ? ' required' : ''}`;
+  const a = `id="f-${f.name}" name="${f.name}"${f.required ? ' required' : ''}${f.disabled ? ' disabled' : ''}${f.auto ? ` autocomplete="${f.auto}"` : ''}`;
   if (f.type === 'html') return f.html;
   if (f.type === 'check') return `<label class="check"><input type="checkbox" ${a}${f.value ? ' checked' : ''}> ${esc(f.label)}</label>`;
   let input;
@@ -33,10 +37,10 @@ function field(f) {
 }
 export function closeDialog() { $('dlg').close(); }
 // onSave và onDelete ném lỗi thì form vẫn mở, người dùng không mất nội dung đã nhập.
-export function form({ title, fields, onSave, onDelete, saveLabel = 'Save', check }) {
+export function form({ title, fields, onSave, onDelete, saveLabel = 'Save', done = 'Saved', check }) {
   const dlg = $('dlg');
   dlg.innerHTML = `<form novalidate><h2>${esc(title)}</h2><div class="fields">${fields.map(field).join('')}</div><p class="err" role="alert"></p>
-    <footer>${onDelete ? '<button type="button" class="danger" data-del>Delete</button>' : ''}<button type="button" data-close>Cancel</button><button class="primary">${esc(saveLabel)}</button></footer></form>`;
+    <footer>${onDelete ? '<button type="button" class="danger" data-del>Delete</button>' : ''}<button type="button" data-close>${onSave ? 'Cancel' : 'Close'}</button>${onSave ? `<button class="primary">${esc(saveLabel)}</button>` : ''}</footer></form>`;
   const f = dlg.querySelector('form'), err = f.querySelector('.err');
   const run = async (fn, done) => {
     err.textContent = ''; const btns = [...f.querySelectorAll('footer button')]; btns.forEach((b) => { b.disabled = true; });
@@ -47,12 +51,12 @@ export function form({ title, fields, onSave, onDelete, saveLabel = 'Save', chec
   f.addEventListener('input', (e) => { e.target.removeAttribute('aria-invalid'); if (e.target.type === 'range') e.target.nextElementSibling.textContent = `${e.target.value}%`; });
   f.querySelector('[data-close]').onclick = () => dlg.close();
   f.onsubmit = (e) => {
-    e.preventDefault();
+    e.preventDefault(); if (!onSave) return;
     const bad = [...f.elements].find((x) => x.willValidate && (!x.checkValidity() || (x.required && !x.value.trim())));
     if (bad) { err.textContent = `Check the field “${bad.closest('label')?.querySelector('span')?.textContent ?? ''}”.`; bad.setAttribute('aria-invalid', 'true'); bad.focus(); return; }
-    const v = Object.fromEntries(fields.filter((x) => x.type !== 'html').map((x) => [x.name, x.type === 'check' ? f.elements[x.name].checked : f.elements[x.name].value.trim()]));
+    const v = Object.fromEntries(fields.filter((x) => x.type !== 'html').map((x) => [x.name, x.type === 'check' ? f.elements[x.name].checked : x.type === 'password' ? f.elements[x.name].value : f.elements[x.name].value.trim()]));
     const problem = check?.(v); if (problem) { err.textContent = problem; return; }
-    run((force) => onSave(v, force), 'Saved');
+    run((force) => onSave(v, force), done);
   };
   const del = f.querySelector('[data-del]');
   if (del) del.onclick = () => { if (del.dataset.sure) run(() => onDelete(), 'Deleted'); else { del.dataset.sure = 1; del.textContent = 'Click again to delete'; } };

@@ -3,7 +3,6 @@ import { today, num, isDate } from './util.js';
 
 export const STATUSES = [['todo', 'To do'], ['doing', 'In progress'], ['blocked', 'Blocked'], ['done', 'Done']];
 export const PRIORITIES = [['high', 'High'], ['normal', 'Normal'], ['low', 'Low']];
-export const EQ_STATUSES = [['run', 'Running', '●'], ['setup', 'Setup', '◆'], ['maint', 'Maintenance', '▲'], ['stop', 'Down', '■'], ['off', 'Not in use', '○']];
 export const nameOf = (list, key) => list.find(([k]) => k === key)?.[1] ?? '';
 
 export const isLate = (t, day = today()) => t.status !== 'done' && isDate(t.end) && t.end < day;
@@ -18,19 +17,4 @@ export function applyStatus(task, status) {
   else if (status === 'todo') progress = 0;
   else if (progress >= 100) progress = 90;
   return { ...task, status, progress };
-}
-export const defectTotal = (r) => Object.values(r?.defects ?? {}).reduce((s, n) => s + num(n), 0);
-export const hasActual = (r) => r?.actual !== null && r?.actual !== undefined && r?.actual !== '';
-// Tỉ lệ lỗi = tổng số lỗi / tổng sản lượng đã làm (gồm cả hàng lỗi).
-export function summarize(rows) {
-  const done = rows.filter(hasActual);
-  const plan = rows.reduce((s, r) => s + num(r.plan), 0), planDone = done.reduce((s, r) => s + num(r.plan), 0);
-  const actual = done.reduce((s, r) => s + num(r.actual), 0), defects = done.reduce((s, r) => s + defectTotal(r), 0);
-  return { plan, actual, defects, count: done.length, reach: planDone ? (actual / planDone) * 100 : null, rate: actual ? (defects / actual) * 100 : null };
-}
-// Trạng thái thiết bị trong ngày là lần cập nhật gần nhất tính tới ngày đó.
-export function equipmentStatus(logs, equipmentId, day) {
-  let best = null;
-  for (const l of logs) if (l.equipmentId === equipmentId && l.date <= day && (!best || l.date > best.date)) best = l;
-  return best ?? { status: 'off', note: '', date: null };
 }

@@ -1,8 +1,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { parseShareLink, encodeShareUrl } from '../js/link.js';
-import { applyProgress, applyStatus, summarize, equipmentStatus } from '../js/model.js';
+import { applyProgress, applyStatus } from '../js/model.js';
 import { GraphAdapter } from '../js/adapters/graph.js';
+import { explain, checkConfig } from '../js/auth.js';
+import { access, canUpdate, isManager } from '../js/access.js';
+import { splitLinks, safeLink, linkName } from '../js/util.js';
 
 const L = 'https://contoso-my.sharepoint.com/:f:/p/an/IgAbc';
 test('link: nhận thư mục, bỏ email, tách link dán lặp', () => {
@@ -18,14 +21,6 @@ test('tiến độ và trạng thái đi cùng nhau', () => {
   const t = { status: 'todo', progress: 0 };
   assert.equal(applyProgress(t, 100).status, 'done'); assert.equal(applyProgress(t, 40, true).status, 'blocked'); assert.equal(applyProgress(t, 0).status, 'todo');
   assert.equal(applyStatus({ status: 'done', progress: 100 }, 'doing').progress, 90); assert.equal(applyStatus(t, 'done').progress, 100);
-});
-test('tỉ lệ lỗi chỉ tính ngày đã nhập thực tế', () => {
-  const s = summarize([{ plan: 100, actual: 50, defects: { a: 1 } }, { plan: 100, actual: null, defects: {} }]);
-  assert.equal(s.rate, 2); assert.equal(s.reach, 50); assert.equal(s.plan, 200); assert.equal(summarize([]).rate, null);
-});
-test('trạng thái thiết bị lấy lần gần nhất tới ngày đang xem', () => {
-  const logs = [{ equipmentId: 'e', date: '2026-01-01', status: 'run' }, { equipmentId: 'e', date: '2026-01-05', status: 'stop' }];
-  assert.equal(equipmentStatus(logs, 'e', '2026-01-04').status, 'run'); assert.equal(equipmentStatus(logs, 'e', '2026-01-05').status, 'stop'); assert.equal(equipmentStatus(logs, 'e', '2025-12-31').date, null);
 });
 test('Graph: đọc, ghi, chặn ghi đè (máy chủ giả)', async () => {
   const files = new Map(); let v = 0; const sent = [];
@@ -49,4 +44,24 @@ test('Graph: đọc, ghi, chặn ghi đè (máy chủ giả)', async () => {
   await assert.rejects(b.put('tasks', 'x', { id: 'x', n: 3 }), { name: 'ConflictError' });
   await b.put('tasks', 'x', { id: 'x', n: 4 }, null); assert.equal((await a.list('tasks')).records[0].data.n, 4);
   assert.ok(sent.filter(([u]) => u.startsWith('https://dl/')).every(([, auth]) => !auth), 'không gửi token tới downloadUrl');
+});
+test('đăng nhập: báo lỗi đúng nguyên nhân', () => {
+  const net = 'AuthRetryableFetchError';
+  assert.match(explain({ name: net, status: 500, message: 'Database error saving new user' }), /schema\.sql/); assert.match(explain({ name: net, status: 500, message: 'Error sending magic link email' }), /SMTP/);
+  assert.match(explain({ name: net, status: 540, message: 'x' }), /paused/); assert.match(explain({ name: net, status: 0, message: 'Failed to fetch' }), /Could not reach/); assert.match(explain({ message: 'TypeError: Failed to fetch' }), /Could not reach/);
+  assert.match(explain({ code: 'otp_expired', status: 403 }), /expired/); assert.equal(explain({ code: '42501', status: 403, message: 'Only an admin can manage accounts.' }), 'Only an admin can manage accounts.');
+});
+test('đăng nhập: không nhận khóa bí mật', () => {
+  const jwt = (role) => `x.${Buffer.from(JSON.stringify({ role })).toString('base64url')}.y`, url = 'https://abc.supabase.co';
+  for (const key of ['sb_publishable_a', jwt('anon')]) assert.equal(checkConfig({ url, key }), ''); for (const key of ['sb_secret_a', jwt('service_role')]) assert.match(checkConfig({ url, key }), /secret key/);
+  assert.match(checkConfig({ url: 'http://abc.supabase.co', key: 'a' }), /not valid/);
+});
+test('quyền: member chỉ cập nhật việc của mình', () => {
+  Object.assign(access, { role: 'member', memberId: 'm1' }); assert.equal(isManager(), false); assert.equal(canUpdate({ memberId: 'm1' }), true); assert.equal(canUpdate({ memberId: 'm2' }), false); assert.equal(canUpdate({ memberId: '' }), false);
+  Object.assign(access, { role: 'supervisor' }); assert.equal(canUpdate({ memberId: 'm2' }), true); Object.assign(access, { role: 'admin', memberId: '' });
+});
+test('link đính kèm: chỉ nhận http và https', () => {
+  assert.deepEqual(splitLinks(' https://a.com/x \n\nhttps://a.com/x https://b.com '), ['https://a.com/x', 'https://b.com']); assert.equal(splitLinks('').length, 0);
+  for (const x of ['javascript:alert(1)', 'data:text/html,x', 'abc', 'file:///c:/a']) assert.equal(safeLink(x), '');
+  assert.equal(linkName('https://contoso.sharepoint.com/:x:/s/a/Eab?e=1'), 'Excel file'); assert.equal(linkName('https://a.com/d/B%C3%A1o%20c%C3%A1o.pdf'), 'Báo cáo.pdf'); assert.equal(linkName('https://www.a.com/abc'), 'a.com');
 });
