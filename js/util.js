@@ -9,11 +9,15 @@ export const addDays = (s, n) => { const d = parse(s); d.setDate(d.getDate() + n
 // Làm tròn vì ngày đổi giờ mùa hè dài 23 hoặc 25 tiếng.
 export const diffDays = (a, b) => Math.round((parse(b) - parse(a)) / 864e5);
 export const monday = (s) => addDays(s, -((parse(s).getDay() + 6) % 7));
+// Số tuần theo ISO 8601: tuần bắt đầu từ thứ Hai, tuần 1 là tuần có ngày thứ Năm đầu tiên của năm.
+export const weekNo = (s) => { const thu = addDays(monday(s), 3); return Math.floor(diffDays(`${thu.slice(0, 4)}-01-01`, thu) / 7) + 1; };
+export const isWeekend = (s) => parse(s).getDay() % 6 === 0;
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 // Viết tên tháng để không nhầm ngày với tháng: 5 Jan, không phải 05/01.
 export const monthYear = (s) => `${MONTHS[Number(s.slice(5, 7)) - 1]} ${s.slice(0, 4)}`;
 export const dm = (s) => (isDate(s) ? `${Number(s.slice(8))} ${MONTHS[Number(s.slice(5, 7)) - 1]}` : '');
 export const dmy = (s) => (isDate(s) ? `${dm(s)} ${s.slice(0, 4)}` : '');
+export const dates = (a, b) => (a === b ? dm(a) : a.slice(0, 7) === b.slice(0, 7) ? `${Number(a.slice(8))} – ${dm(b)}` : `${dm(a)} – ${dm(b)}`);
 export const weekday = (s) => ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'][parse(s).getDay()];
 export const num = (v) => { const n = Number(v); return Number.isFinite(n) ? n : 0; };
 export const newId = (prefix) => `${prefix}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`;

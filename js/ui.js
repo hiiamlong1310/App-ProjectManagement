@@ -24,8 +24,9 @@ export const linkProblem = (text) => (splitLinks(text).every(safeLink) ? '' : 'E
 /* Các ô riêng của form công việc; phần tương tác ở pickers.js. */
 const wrap = (f, body, cls = '', attr = '') => `<div class="fld${cls && ` ${cls}`}${f.half ? ' half' : ''}"${attr}><span class="lab" id="l-${f.name}">${esc(f.label)}</span>${body}</div>`;
 const KIT = {
-  person: [(f) => { const m = store.get('members', f.value); return `<div class="fld"><label class="lab" for="f-${f.name}">${esc(f.label)}</label><div class="whobox">${avatar(m, true)}<select id="f-${f.name}" name="${f.name}">${f.options.map(([v, l]) => { const [tone, letter] = face(store.get('members', v)); return `<option value="${esc(v)}" class="t-${tone}" data-l="${esc(letter)}"${v === String(f.value ?? '') ? ' selected' : ''}>${esc(l)}</option>`; }).join('')}</select></div>${f.hint ? `<p class="tip" id="h-${f.name}" hidden>${esc(f.hint)}</p>` : ''}</div>`; }, personPick],
-  dates: [(f) => `<div class="fld dates"><div class="pair">${[['start', f.label], ['end', f.label2]].map(([k, l]) => `<div><span class="lab" id="l-${k}">${esc(l)}</span><button type="button" class="datebox" data-part="${k}" aria-haspopup="dialog" aria-expanded="false" aria-labelledby="l-${k} v-${k}">${icon('calendar')}<b id="v-${k}"></b></button><input type="hidden" name="${k}" value="${esc(f[k])}"></div>`).join('')}</div><div class="cal float" role="dialog" aria-label="Choose dates" hidden></div></div>`, dateRange],
+  person: [(f) => { const chip = (hide) => ([v, l]) => `<label class="who"${hide ? ' hidden' : ''}><input type="radio" name="${f.name}" value="${esc(v)}"${v === String(f.value ?? '') ? ' checked' : ''}><span>${avatar(store.get('members', v), true)}${esc(l)}</span></label>`;
+    return `<div class="fld" role="radiogroup" aria-labelledby="l-${f.name}"><span class="lab" id="l-${f.name}">${esc(f.label)}</span><div class="whos">${f.options.map(chip()).join('')}${f.more.map(chip(true)).join('')}${f.more.length ? `<button type="button" class="more">+${f.more.length} more</button>` : ''}</div>${f.hint ? `<p class="tip" id="h-${f.name}" hidden>${esc(f.hint)}</p>` : ''}</div>`; }, personPick],
+  dates: [(f) => `<div class="fld dates" data-gap="${f.gap ?? 1}" data-first="${esc(f.ask?.[0] ?? 'start date')}" data-last="${esc(f.ask?.[1] ?? 'due date (CP)')}"><div class="pair">${[['start', f.label], ['end', f.label2]].map(([k, l]) => `<div><span class="lab" id="l-${k}">${esc(l)}</span><button type="button" class="datebox" data-part="${k}" aria-haspopup="dialog" aria-expanded="false" aria-labelledby="l-${k} v-${k}">${icon('calendar')}<b id="v-${k}"></b></button><input type="hidden" name="${k}" value="${esc(f[k])}"></div>`).join('')}</div><div class="cal float" role="dialog" aria-label="Choose dates" hidden></div></div>`, dateRange],
   duo: [(f) => wrap(f, `<div class="duo t-${f.tone}">${f.options.map(([v, l], i) => `<label><input type="radio" name="${f.name}" value="${v}"${v === f.value ? ' checked' : ''}><span>${i ? icon(f.icon) : ''}${esc(l)}</span></label>`).join('')}</div>`, '', ` role="radiogroup" aria-labelledby="l-${f.name}"`), duo],
   progress: [(f) => `<div class="fld prog"><label class="lab" for="f-${f.name}">${esc(f.label)}</label><output>${num(f.value)}%</output><div class="rail"><span><i></i></span><input type="range" id="f-${f.name}" name="${f.name}" min="0" max="100" step="5" value="${num(f.value)}"></div><div class="marks">${[0, 25, 50, 75, 100].map((v) => `<button type="button" tabindex="-1" style="--at:${v}" data-v="${v}" aria-label="Set progress to ${v}%">${v}%</button>`).join('')}</div></div>`, progressBar],
   blocked: [(f) => `<div class="fld stuckbox t-peach"><label class="sw"><input type="checkbox" role="switch" id="f-blocked" name="blocked"${f.value ? ' checked' : ''}><i aria-hidden="true"></i><span>${icon('alert')}Blocked, needs help</span></label><small hidden>A task at 100% is done, so it cannot be blocked.</small>${f.why ? `<div class="reveal"><div><label><span>What is blocking it? (optional)</span><input id="f-blocker" name="blocker" value="${esc(f.reason)}" maxlength="300" placeholder="For example: waiting for parts" autocomplete="off"></label></div></div>` : ''}</div>`, (box, f) => blockedSwitch(box, f.elements.progress)],
@@ -45,14 +46,14 @@ function field(f) {
 }
 export function closeDialog() { $('dlg').close(); }
 // onSave và onDelete ném lỗi thì form vẫn mở, người dùng không mất nội dung đã nhập.
-export function form({ title, fields, onSave, onDelete, saveLabel = 'Save', done = 'Saved', check, wide, cancel = 'Cancel', del = ['Delete', 'Click again to delete', 'Deleted'] }) {
-  const dlg = $('dlg');
-  dlg.className = wide ? 'wide' : '';
-  dlg.innerHTML = `<form novalidate><h2>${esc(title)}</h2><div class="fields">${fields.map(field).join('')}</div><p class="err" role="alert"></p>
+export function form({ title, fields, onSave, onDelete, saveLabel = 'Save', done = 'Saved', check, wide, side = '', cancel = 'Cancel', del = ['Delete', 'Click again to delete', 'Deleted'] }) {
+  const dlg = $('dlg'), split = side.startsWith('<aside');
+  dlg.className = `${wide ? 'wide' : ''}${split ? ' split' : ''}`;
+  dlg.innerHTML = `<form novalidate><div class="top"><h2>${esc(title)}</h2>${split ? `<button type="button" class="tolog">Daily updates${icon('next')}</button>` : ''}</div><div class="fields">${fields.map(field).join('')}</div>${side}<p class="err" role="alert"></p>
     <footer>${onDelete ? `<button type="button" class="danger" data-del>${esc(del[0])}</button>` : ''}<button type="button" data-close>${onSave ? esc(cancel) : 'Close'}</button>${onSave ? `<button class="primary">${esc(saveLabel)}</button>` : ''}</footer></form>`;
   const f = dlg.querySelector('form'), err = f.querySelector('.err');
   fields.forEach((x) => { if (x.names) suggest(f.elements[x.name], x.names); });
-  for (const [type, cls] of [['person', '.whobox'], ['dates', '.dates'], ['duo', '.duo'], ['progress', '.prog'], ['blocked', '.stuckbox'], ['links', '.linkbox']]) f.querySelectorAll(cls).forEach((box) => KIT[type][1](box, f));
+  for (const [type, cls] of [['person', '.whos'], ['dates', '.dates'], ['duo', '.duo'], ['progress', '.prog'], ['blocked', '.stuckbox'], ['links', '.linkbox']]) f.querySelectorAll(cls).forEach((box) => KIT[type][1](box, f));
   const run = async (fn, done) => {
     err.textContent = ''; const btns = [...f.querySelectorAll('footer button')]; btns.forEach((b) => { b.disabled = true; });
     try { await fn(); dlg.close(); if (done) toast(done); } catch (e) {
@@ -61,6 +62,8 @@ export function form({ title, fields, onSave, onDelete, saveLabel = 'Save', done
   };
   f.addEventListener('input', (e) => { e.target.removeAttribute('aria-invalid'); });
   f.querySelector('[data-close]').onclick = () => dlg.close();
+  // Màn hình hẹp: lịch sử nằm dưới form, nút này đưa xuống ngay. Màn hình rộng: lịch sử nằm bên phải nên nút được ẩn.
+  if (split) f.querySelector('.tolog').onclick = () => { const h = f.querySelector('.diary h3'); h.tabIndex = -1; h.focus({ preventScroll: true }); h.scrollIntoView({ behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' }); };
   f.onsubmit = (e) => {
     e.preventDefault(); if (!onSave) return;
     const bad = [...f.elements].find((x) => x.willValidate && (!x.checkValidity() || (x.required && !x.value.trim())));

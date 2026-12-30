@@ -90,6 +90,11 @@ test('schema: quyền Admin, Supervisor, Member', { skip: !PGlite && 'chưa cài
     for (const c of ['settings', 'members', 'tasks', 'lines', 'daily']) await denied(save('mem', c, { id: 'z' }));
     await denied(as('mem', `select public.remove_record('tasks','t1',null,true)`));
   });
+  await t.test('ngày lễ: Supervisor và Admin sửa, Member chỉ xem', async () => {
+    const h = { id: 'holidays', list: [{ id: 'h1', start: '2027-01-01', end: '2027-01-01', name: 'Company day', note: '' }] };
+    const v = await save('sup', 'settings', h); await save('admin', 'settings', { ...h, list: [] }, v); await denied(save('mem', 'settings', h, null, true));
+    assert.ok((await as('mem', 'select * from public.records')).some((r) => r.id === 'holidays'));
+  });
   await t.test('không ai ghi thẳng vào bảng', async () => {
     for (const w of ['mem', 'admin']) { await denied(as(w, `update public.records set data = '{}'`)); await denied(as(w, `insert into public.accounts (email, role, member_id) values ('z@x.com','admin','z')`)); await denied(as(w, `delete from public.accounts`)); await denied(as(w, `select private.put_account('z@x.com','Z')`)); await denied(as(w, `select private.write_record('tasks','t1','{}',null,true,false,'x')`)); }
   });

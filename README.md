@@ -12,6 +12,13 @@ Tên, Assignee, Start date, Due date (CP), Priority (Normal, High), Important (L
 - Thanh tiến độ càng cao màu càng đậm. Hoạt ảnh tự tắt khi máy bật chế độ giảm chuyển động.
 - Các ô nhập riêng (gợi ý tên, lịch, ô link, thanh tiến độ) nằm ở `js/pickers.js`.
 
+## Ngày và ngày nghỉ lễ
+- Tuần bắt đầu từ thứ Hai. Gantt ở chế độ Week ghi số tuần theo ISO 8601: tuần 1 là tuần có thứ Năm đầu tiên của năm.
+- Thứ Bảy, Chủ nhật tô đỏ. Ngày lễ kẻ sọc trên Gantt, kèm tên và ghi chú trên lịch.
+- Danh sách ngày lễ sửa trong **Settings > Holidays**. Lịch Việt Nam có sẵn ở `js/holidays.js`: năm 2026, 2027 theo thông báo chính thức; năm 2028 đến 2035 tính theo âm lịch, cần đối chiếu khi có thông báo.
+- Bấm vào một việc ở Today, Kanban hay Gantt để xem lịch sử **Daily updates**: ngày nào, ai làm gì, có vấn đề gì.
+- Màn hình rộng từ 1241px: các lựa chọn (ngày, người, tỉ lệ) nằm trong menu bên trái. Màn hình nhỏ hơn: nằm trên đầu nội dung.
+
 ## Chạy thử trên máy
 `python3 -m http.server 8080`, rồi mở http://localhost:8080. Không cần cài thư viện hay build.
 Kiểm tra tự động: `npm test`.

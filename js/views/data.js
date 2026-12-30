@@ -1,8 +1,9 @@
-import { esc, newId } from '../util.js';
+import { esc, newId, today, dates, weekday, diffDays } from '../util.js';
 import { store } from '../store.js';
+import { holidays, saveHolidays, missingYear, vietnam } from '../holidays.js';
 import { parseShareLink } from '../link.js';
 import { folderSupported } from '../adapters/folder.js';
-import { form, options, people, tagFor, avatar, pill, message, toast } from '../ui.js';
+import { form, options, people, tagFor, avatar, pill, message, toast, quick } from '../ui.js';
 import { access, isAdmin, isManager, ROLES } from '../access.js';
 import { oldDb } from './tasks.js';
 import { nameOf } from '../model.js';
@@ -20,19 +21,36 @@ const sorted = (coll) => store.all(coll).sort((a, b) => a.name.localeCompare(b.n
 export function teamView() {
   const p = store.project, me = store.get('members', access.memberId), edit = isManager();
   const chip = (act, x, html) => `<li>${edit ? `<button data-act="${act}" data-id="${esc(x.id)}">${html}</button>` : `<span>${html}</span>`}</li>`;
-  return `<div class="bar"><h2>Settings</h2></div>${oldDb()}
-  <section class="panel me">${avatar(me)}<div><h3>${esc(me?.name ?? access.email)}</h3><p>${esc(access.email)} ${pill(TONE[access.role], nameOf(ROLES, access.role))}</p></div><p class="acts"><button data-act="password">Change password</button><button data-act="signout">Sign out</button></p></section>
-  ${isAdmin() ? `<section class="panel accounts"><div class="bar"><h3>Accounts</h3><button class="primary" data-act="account">Add account</button></div>
+  const mine = `<section class="panel me">${avatar(me)}<div><h3>${esc(me?.name ?? access.email)}</h3><p>${esc(access.email)} ${pill(TONE[access.role], nameOf(ROLES, access.role))}</p></div><p class="acts"><button data-act="password">Change password</button><button data-act="signout">Sign out</button></p></section>`;
+  const accounts = isAdmin() ? `<section class="panel accounts"><div class="bar"><h3>Accounts</h3><button class="primary" data-act="account">Add account</button></div>
     <p class="muted">Anyone can create an account from the sign-in screen. ${access.autoApprove ? 'New people get in right away as Member.' : 'New people see nothing until you approve them.'} You can also add someone yourself, and they get a code by email.</p>
     <label class="check"><input type="checkbox" id="auto-approve" data-change="auto-approve"${access.autoApprove ? ' checked' : ''}> Let new people in without approval</label>
     ${access.autoApprove ? '<p class="warn">Anyone on the internet who finds this page can register and read all project data.</p>' : ''}
     ${ui.note ? `<p class="err" role="alert">${esc(ui.note)}</p>` : ''}
     <div class="scroll"><table><thead><tr><th>Name</th><th>Email</th><th>Access level</th><th>Status</th><th aria-label="Actions"></th></tr></thead><tbody>${ui.accounts.map((a) => `<tr><td><button class="link" data-act="account" data-id="${esc(a.email)}">${esc(store.get('members', a.member_id)?.name ?? a.name ?? a.email)}</button></td><td>${esc(a.email)}</td><td>${a.pending || a.email === access.email ? pill(TONE[a.role], nameOf(ROLES, a.role)) : `<div class="seg" role="group" aria-label="Access level of ${esc(a.name ?? a.email)}">${LEVELS.map(([k, l]) => `<button class="${TONE[k]}" data-act="level" data-id="${esc(a.email)}" data-n="${k}" aria-pressed="${a.role === k}">${l}</button>`).join('')}</div>`}</td><td class="nw">${a.pending ? pill('t-peach', 'Waiting', 'clock') : a.active ? (a.joined ? pill('t-mint', 'Active', 'check') : pill('t-butter', 'Invited', 'clock')) : pill('t-slate', 'Turned off')}</td><td class="nw">${a.pending ? `<button class="primary" data-act="approve" data-id="${esc(a.email)}">Approve</button>` : a.active ? `<button data-act="send-code" data-id="${esc(a.email)}">Send code</button>` : ''}</td></tr>`).join('')}</tbody></table></div>
-    <details><summary>What can each access level do?</summary><ul class="levels"><li>${pill(TONE.admin, 'Admin')} Everything, including adding accounts and changing access levels.</li><li>${pill(TONE.supervisor, 'Supervisor')} Tasks, schedule, members and project details. Approves requests from members.</li><li>${pill(TONE.member, 'Member')} Sees everything. Creates tasks, updates their own tasks and daily reports. New dates and deleting need approval from a Supervisor or Admin. Giving a task to someone else needs approval from that person, a Supervisor or an Admin.</li></ul></details></section>` : ''}
-  <section class="panel me project"><div><h3>Project</h3><p>${esc(p.name)}</p></div>${edit ? '<p class="acts"><button data-act="project">Rename project</button></p>' : ''}</section>
-  <section class="panel"><h3>Members</h3>${edit ? '<p class="muted">People you can assign tasks to. Everyone with an account is here already. Add someone here if they do not need to sign in.</p>' : ''}<ul class="chips">${sorted('members').map((m) => chip('member', m, `${avatar(m, true)}${esc(m.name)}<small>${esc(m.role)}</small>`)).join('')}</ul>${edit ? '<button data-act="member">Add member</button>' : ''}</section>
+    <details><summary>What can each access level do?</summary><ul class="levels"><li>${pill(TONE.admin, 'Admin')} Everything, including adding accounts and changing access levels.</li><li>${pill(TONE.supervisor, 'Supervisor')} Tasks, schedule, members and project details. Approves requests from members.</li><li>${pill(TONE.member, 'Member')} Sees everything. Creates tasks, updates their own tasks and daily reports. New dates and deleting need approval from a Supervisor or Admin. Giving a task to someone else needs approval from that person, a Supervisor or an Admin.</li></ul></details></section>` : '';
+  const project = `<section class="panel me project"><div><h3>Project</h3><p>${esc(p.name)}</p></div>${edit ? '<p class="acts"><button data-act="project">Rename project</button></p>' : ''}</section>`;
+  const rest = `<section class="panel"><h3>Members</h3>${edit ? '<p class="muted">People you can assign tasks to. Everyone with an account is here already. Add someone here if they do not need to sign in.</p>' : ''}<ul class="chips">${sorted('members').map((m) => chip('member', m, `${avatar(m, true)}${esc(m.name)}<small>${esc(m.role)}</small>`)).join('')}</ul>${edit ? '<button data-act="member">Add member</button>' : ''}</section>
   ${edit ? '<section class="panel"><h3>Backup</h3><p>Save all project data as one JSON file. The free database plan has no automatic backup, so do this regularly.</p><button data-act="export">Download backup</button></section>' : ''}`;
+  const title = `<div class="bar"><h2>Settings</h2></div>${oldDb()}`;
+  return accounts && innerWidth >= 1680 ? `${title}<div class="halves"><div>${accounts}${holidayPanel()}</div><div>${mine}${project}${rest}</div></div>` : title + mine + accounts + project + holidayPanel() + rest;
 }
+/* Ngày nghỉ lễ: hiện trên Gantt, màn hình Today và mọi ô chọn ngày. */
+function holidayPanel() {
+  const edit = isManager(), list = holidays(), now = today(), y = edit && missingYear(now.slice(0, 4)), next = list.find((x) => x.end >= now);
+  const row = (x) => { const body = `<span class="hd"><b>${dates(x.start, x.end)}</b><small>${x.start === x.end ? weekday(x.start) : `${weekday(x.start)} – ${weekday(x.end)}`}</small></span><span><b>${esc(x.name)}</b>${x === next ? pill('t-rose', now >= x.start ? 'Now' : 'Next') : ''}${x.note ? `<small>${esc(x.note)}</small>` : ''}</span>`; return `<li class="${x.end < now ? 'past' : ''}">${edit ? `<button data-act="holiday" data-id="${esc(x.id)}">${body}</button>` : `<div>${body}</div>`}</li>`; };
+  return `<section class="panel holidays"><div class="bar"><h3>Holidays</h3>${edit ? '<button class="primary" data-act="holiday">Add holiday</button>' : ''}</div>
+    <p class="muted">Shown in red on Gantt, the Today dates and every calendar. Vietnamese public holidays are filled in already.${edit ? ' Select one to match it to your company’s schedule.' : ''}</p>
+    ${[...new Set(list.map((x) => x.start.slice(0, 4)))].map((year) => { const of = list.filter((x) => x.start.startsWith(year)), n = (k, word) => `${k} ${word}${k === 1 ? '' : 's'}`; return `<details${year >= now.slice(0, 4) ? ' open' : ''}><summary>${year}<small>${n(of.length, 'holiday')}, ${n(of.reduce((sum, x) => sum + diffDays(x.start, x.end) + 1, 0), 'day')}</small></summary><ul>${of.map(row).join('')}</ul></details>`; }).join('') || '<p class="muted">No holidays yet.</p>'}
+    ${y ? `<button data-act="holidays-vn" data-n="${y}">Add Vietnamese holidays for ${y}</button>` : ''}</section>`;
+}
+export function editHoliday(id) {
+  const old = holidays().find((x) => x.id === id), x = old ?? { id: newId('h'), name: '', note: '', start: today(), end: today() }, others = (list) => list.filter((o) => o.id !== x.id);
+  form({ title: old ? 'Edit holiday' : 'Add holiday', done: old ? 'Saved' : 'Holiday added', saveLabel: old ? 'Save' : 'Add holiday',
+    fields: [{ name: 'name', label: 'Name', value: x.name, required: true, auto: 'off' }, { type: 'dates', label: 'First day', label2: 'Last day', start: x.start, end: x.end, ask: ['first day', 'last day'], gap: 0 }, { name: 'note', label: 'Note (optional)', value: x.note, auto: 'off' }],
+    onSave: (v, force) => saveHolidays((list) => [...others(list), { ...x, ...v }], force), onDelete: old ? () => saveHolidays(others) : null });
+}
+export const addVietnam = (year) => quick(() => saveHolidays((list) => [...list, ...vietnam(year)]), `Vietnamese holidays for ${year} added`);
 const LEVELS = [...ROLES].reverse();
 // Đổi quyền ngay trong bảng. Có hiệu lực ngay ở máy chủ; máy của người đó tự cập nhật trong vòng 5 phút.
 export async function setLevel(email, role) {
@@ -109,6 +127,7 @@ export function dataView(cfg) {
   <section class="panel two"><div><h3>Who are you?</h3><label><span>Name recorded with your edits</span><select id="me" data-change="me">${options(people('Not selected'), store.me)}</select></label></div>
   <div><h3>Project</h3><p>${esc(p.name)}</p><button data-act="project">Rename project</button></div></section>
   <section class="panel"><h3>Members</h3><ul class="chips">${people_.map((m) => `<li><button data-act="member" data-id="${esc(m.id)}">${avatar(m, true)}${esc(m.name)}<small>${esc(m.role)}</small></button></li>`).join('')}</ul><button data-act="member">Add member</button></section>
+  ${holidayPanel()}
   <section class="panel"><h3>Backup</h3><p>Save all the data currently open as one JSON file.</p><button data-act="export">Download backup</button> ${demo ? '<button data-act="demo-reset">Reset sample data</button>' : ''}</section>`;
 }
 export function editMember(id) {

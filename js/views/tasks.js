@@ -1,5 +1,6 @@
-import { esc, today, addDays, diffDays, dm, dmy, monthYear, weekday, parse, monday, newId, num, clamp, splitLinks } from '../util.js';
+import { esc, today, addDays, diffDays, dm, dmy, dates, monthYear, weekday, weekNo, isWeekend, parse, monday, newId, num, clamp, splitLinks } from '../util.js';
 import { store } from '../store.js';
+import { holidays, holidayOn } from '../holidays.js';
 import { STATUSES, PRIORITIES, IMPORTANCE, levelOf, nameOf, isLate, applyProgress, applyStatus, askFor, settle } from '../model.js';
 import { form, people, options, quick, tagFor, pill, meter, figure, avatar, linkList, linkProblem } from '../ui.js';
 import { access, isManager, canUpdate, hasRequests, hasExtras, oldDatabase } from '../access.js';
@@ -7,14 +8,38 @@ import { icon } from '../icons.js';
 import { dragCards } from './drag.js';
 
 const who = (id) => store.get('members', id)?.name ?? 'Unassigned';
-export const ui = { member: '', zoom: 'day', day: today(), start: null };
+export const ui = { member: '', everyone: false, zoom: 'day', day: today(), start: null };
 const byEnd = (a, b) => (a.end < b.end ? -1 : a.end > b.end ? 1 : 0);
 const chosen = () => store.all('tasks').filter((t) => !ui.member || t.memberId === ui.member);
-export const memberFilter = () => `<label class="inline">Assignee <select id="flt-member" data-change="member">${options(people('Everyone'), ui.member)}</select></label>`;
 
-// Mình đứng đầu danh sách, để thường chỉ cần bấm Enter là giao cho chính mình.
-const assignees = (blank) => [...people().filter(([id]) => id), ...(blank ? [['', 'Unassigned']] : [])].sort(([a], [b]) => (b === store.me) - (a === store.me))
-  .map(([id, name]) => [id, id && id === store.me ? `${name} (me)` : name]);
+// Vài người hay được giao việc nhất hiện sẵn, mình đứng đầu, còn lại nằm sau nút More. keep: người đang được chọn, luôn hiện.
+function team(limit, keep) {
+  const n = {}; for (const t of store.all('tasks')) n[t.memberId] = (n[t.memberId] ?? 0) + 1;
+  const all = store.all('members').sort((a, b) => (b.id === store.me) - (a.id === store.me) || a.name.localeCompare(b.name, 'vi')), first = (m) => (m.id === store.me ? 2 : m.id === keep ? 1 : 0);
+  const top = new Set(all.length > limit + 1 ? [...all].sort((a, b) => first(b) - first(a) || (n[b.id] ?? 0) - (n[a.id] ?? 0)).slice(0, limit) : all);
+  return [all.filter((m) => top.has(m)), all.filter((m) => !top.has(m))];
+}
+const label = (m) => (m.id === store.me ? `${m.name} (me)` : m.name);
+// Ô Assignee trong form: options hiện sẵn, more hiện khi bấm More.
+function assignees(keep, blank) {
+  const [top, rest] = team(5, keep), pair = (m) => [m.id, label(m)];
+  return { options: [...(keep && !store.get('members', keep) ? [[keep, 'Former member']] : []), ...top.map(pair), ...(blank ? [['', 'Unassigned']] : [])], more: rest.map(pair) };
+}
+
+/* ---------- Các lựa chọn của từng màn hình. Màn hình lớn: app.js chuyển khối .options sang thanh bên trái ---------- */
+const head = (title, ...groups) => `<div class="bar"><h2>${title}</h2></div><div class="options" role="group" aria-label="Options">${groups.join('')}</div>`;
+const group = (name, title, body, side = '') => `<section class="opt o-${name}"><h3>${title}${side}</h3>${body}</section>`;
+const nowButton = (away) => `<button id="opt-now" class="tonow${away ? ' away' : ''}" data-act="now">${icon('today')}Today</button>`;
+function peopleGroup(limit = 9) {
+  const [top, rest] = team(limit, ui.member), one = (id, html) => `<button id="opt-m-${esc(id || 'all')}" data-act="who" data-id="${esc(id)}" aria-pressed="${ui.member === id}">${html}</button>`;
+  return group('people', 'People', `<div class="faces">${one('', `<span class="av sm t-slate" aria-hidden="true">${icon('users')}</span><span>Everyone</span>`)}${[...top, ...(ui.everyone ? rest : [])].map((m) => one(m.id, `${avatar(m, true)}<span>${esc(label(m))}</span>`)).join('')}${rest.length ? `<button id="opt-more" class="more" data-act="everyone">${ui.everyone ? 'Show fewer' : `+${rest.length} more`}</button>` : ''}</div>`);
+}
+// Bảy ngày trong tuần đang xem, từ thứ Hai: thấy ngay thứ, cuối tuần, ngày lễ và hôm nay.
+function dayGroup() {
+  const day = ui.day, from = monday(day), now = today(), off = holidays();
+  return group('day', 'Date', `<div class="whead"><button id="opt-prev" data-act="day" data-n="-7" aria-label="Previous week">${icon('prev')}</button><button id="opt-cal" data-act="pickday" aria-haspopup="dialog" aria-label="Week ${weekNo(day)}, ${dates(from, addDays(from, 6))}. Open the calendar"><b>${dates(from, addDays(from, 6))}</b><small>Week ${weekNo(day)}</small></button><button id="opt-next" data-act="day" data-n="7" aria-label="Next week">${icon('next')}</button></div>
+    <div class="week">${Array.from({ length: 7 }, (_, i) => addDays(from, i)).map((d) => { const x = holidayOn(d, off), text = x ? esc(x.name) : d === now ? 'Today' : ''; return `<button id="opt-${d}" data-act="goday" data-n="${d}" class="${isWeekend(d) ? 'we ' : ''}${x ? 'hol ' : ''}${d === now ? 'now' : ''}" aria-pressed="${d === day}"${x ? ` title="${text}"` : ''}><small>${weekday(d)}</small><b>${Number(d.slice(8))}</b><span>${text}</span></button>`; }).join('')}</div>`, nowButton(day !== now));
+}
 const DUE = 'Due date (CP)';
 const HANDOVER = 'This person, a supervisor or an admin must accept first. Until then the task stays with you.';
 const now = () => new Date().toISOString();
@@ -36,7 +61,7 @@ export function newTask() {
     title: 'New task', saveLabel: 'Create task', done: (v) => (lock && v.memberId !== store.me ? `Task created. Waiting for ${who(v.memberId)} to accept` : 'Task created'), wide: true,
     fields: [
       { name: 'title', label: 'Task name', value: '', required: true, auto: 'off', names: usedNames() },
-      { name: 'memberId', label: 'Assignee', type: 'person', options: assignees(!lock), value: store.me, hint: lock ? HANDOVER : '' },
+      { name: 'memberId', label: 'Assignee', type: 'person', ...assignees(store.me, !lock), value: store.me, hint: lock ? HANDOVER : '' },
       { type: 'dates', label: 'Start date', label2: DUE, start: day, end: addDays(day, 1) },
       priorityField(), importantField(), linksField([]), noteField(''),
     ],
@@ -56,11 +81,11 @@ export function editTask(id) {
   const tag = tagFor('tasks', t.id), view = !canUpdate(t), ask = !isManager(), lock = view || (ask && !hasRequests()), asks = Object.entries(t.asks ?? {});
   const only = (off, field, html) => (off ? { label: field.label, half: field.half, name: field.name, fixed: html } : field);
   const f = form({
-    title: view ? 'Task details' : 'Edit task', wide: true, done: (v) => (ask && !lock && (v.start !== t.start || v.end !== t.end || v.memberId !== t.memberId) ? 'Saved. Your request was sent for approval' : 'Saved'),
+    title: view ? 'Task details' : 'Edit task', wide: true, side: diary(t), done: (v) => (ask && !lock && (v.start !== t.start || v.end !== t.end || v.memberId !== t.memberId) ? 'Saved. Your request was sent for approval' : 'Saved'),
     fields: [
       ...(asks.length ? [{ type: 'html', html: `<div class="warn">${asks.map(([kind, a]) => `<p>${icon('clock')}<span>Waiting for approval: ${esc(describe(t, kind, a))}</span></p>`).join('')}</div>` }] : []),
       only(lock, { name: 'title', label: 'Task name', value: t.title, required: true, auto: 'off', names: usedNames() }, esc(t.title)),
-      only(lock, { name: 'memberId', label: 'Assignee', type: 'person', options: assignees(!ask || !t.memberId), value: t.memberId, hint: ask ? HANDOVER : '' }, avatar(store.get('members', t.memberId), true) + esc(who(t.memberId))),
+      only(lock, { name: 'memberId', label: 'Assignee', type: 'person', ...assignees(t.memberId, !ask || !t.memberId), value: t.memberId, hint: ask ? HANDOVER : '' }, avatar(store.get('members', t.memberId), true) + esc(who(t.memberId))),
       ...(lock ? [{ name: 'start', label: 'Start date', half: true, fixed: esc(dmy(t.start)) }, { name: 'end', label: DUE, half: true, fixed: esc(dmy(t.end)) }] : [{ type: 'dates', label: 'Start date', label2: DUE, start: t.start, end: t.end }]),
       ...(ask && !lock ? [{ type: 'html', html: '<div class="why" hidden><p class="tip">A supervisor or an admin must approve new dates. The current dates stay until then.</p>' }, { name: 'why', label: 'Reason for the new dates (optional)', value: '' }, { type: 'html', html: '</div>' }] : []),
       only(lock, priorityField(t.priority), nameOf(PRIORITIES, levelOf(PRIORITIES, t.priority))), only(lock || !hasExtras(), importantField(t.important), nameOf(IMPORTANCE, levelOf(IMPORTANCE, t.important))),
@@ -83,6 +108,13 @@ export function editTask(id) {
     f.querySelector('.why').hidden = f.elements.end.value === t.end && f.elements.start.value === t.start;
     f.querySelector('#h-memberId').hidden = f.elements.memberId.value === t.memberId;
   });
+}
+
+// Nhật ký của công việc: ngày nào, ai làm gì, vướng gì. Lấy từ các báo cáo nhập ở màn hình Today, mới nhất ở trên.
+function diary(t) {
+  const list = store.all('updates').filter((u) => u.taskId === t.id).sort((a, b) => (a.date < b.date ? 1 : -1));
+  if (!list.length) return '<p class="nodiary">No daily updates yet. Add one from the Today screen.</p>';
+  return `<aside class="diary" aria-labelledby="diary-h"><h3 id="diary-h">Daily updates<span>${list.length}</span></h3><ol tabindex="0" aria-labelledby="diary-h">${list.map((u) => { const m = store.get('members', u.memberId), p = clamp(num(u.progress), 0, 100); return `<li class="${u.issue ? 'bad' : ''}"><p class="when"><b>${weekday(u.date)}, ${dmy(u.date)}</b><output>${p}%</output></p><p class="by">${avatar(m, true)}${esc(m?.name ?? 'Former member')}</p>${u.done ? `<p class="did">${esc(u.done)}</p>` : ''}${u.issue ? `<p class="stuck">${icon('alert')}<span>${esc(u.issue)}</span></p>` : ''}${linkList(u.links)}</li>`; }).join('')}</ol></aside>`;
 }
 
 /* ---------- Yêu cầu chờ duyệt ---------- */
@@ -140,7 +172,9 @@ export function todayView() {
     .map((m) => ({ m, list: open.filter((t) => (store.get('members', t.memberId) ? t.memberId : '') === m.id).sort(byEnd) })).filter((g) => (g.list.length || g.m.id) && (!ui.member || g.m.id === ui.member));
   const withWork = groups.filter((g) => g.m.id && g.list.length), sent = withWork.filter((g) => ups.some((u) => u.memberId === g.m.id));
   const late = open.filter((t) => isLate(t, day)).length, stuck = open.filter((t) => t.status === 'blocked').length;
-  return `<div class="bar"><h2>Daily progress, ${dmy(day)}</h2><div class="stepper"><button data-act="day" data-n="-1" aria-label="Previous day">${icon('prev')}</button><input type="date" id="day" data-change="day" value="${day}" aria-label="Choose a date"><button data-act="day" data-n="1" aria-label="Next day">${icon('next')}</button></div>${memberFilter()}</div>
+  const x = holidayOn(day);
+  return `${head(`Daily progress, ${weekday(day)} ${dmy(day)}`, dayGroup(), peopleGroup(4))}
+  ${x ? `<p class="holnote">${icon('star')}<span><b>${esc(x.name)}</b>${x.start === x.end ? '' : `, ${dates(x.start, x.end)}`}${x.note ? `. ${esc(x.note)}` : ''}</span></p>` : ''}
   <dl class="figures">${figure('t-lilac', 'users', 'People updated', `${sent.length}/${withWork.length}`)}${figure('t-blue', 'list', 'Open tasks', open.filter((t) => t.status !== 'done').length)}${figure(late ? 't-rose' : 't-mint', late ? 'clock' : 'check', 'Overdue', late)}${figure(stuck ? 't-peach' : 't-mint', stuck ? 'alert' : 'check', 'Blocked', stuck)}</dl>
   ${oldDb()}${requestsPanel()}
   <div class="people">${groups.map(({ m, list }) => `<section class="person"><div class="phead">${avatar(m)}<h3>${esc(m.name)}<small>${esc(m.role)}</small></h3>${m.id && list.length ? (ups.some((u) => u.memberId === m.id) ? pill('t-mint', 'Updated', 'check') : pill('t-slate', 'Not updated', 'clock')) : ''}</div>${list.length ? `<ul class="rows">${list.map((t) => {
@@ -153,7 +187,7 @@ export function todayView() {
 
 export function kanbanView() {
   const list = chosen();
-  return `<div class="bar"><h2>Kanban</h2>${memberFilter()}</div>
+  return `${head('Kanban', peopleGroup())}
   <div class="board">${STATUSES.map(([key, label]) => { const cards = list.filter((t) => t.status === key).sort(byEnd); return `<section class="col ${key}" data-drop="${key}"><h3>${label}<b>${cards.length}</b></h3><div class="cards" data-keep="${key}">${cards.map((t) => { const can = canUpdate(t), wait = Object.keys(t.asks ?? {}).length; return `<article class="card" data-id="${esc(t.id)}" data-end="${esc(t.end)}"${can ? ' data-move' : ''}>${flags(t) || wait ? `<p class="flags">${flags(t)}${wait ? pill('t-slate mark', 'Waiting for approval', 'clock') : ''}</p>` : ''}<button class="link" data-act="task" data-id="${esc(t.id)}">${esc(t.title)}</button>
     <p class="owner">${avatar(store.get('members', t.memberId), true)}${esc(who(t.memberId))}</p>${meter(t.progress)}${reason(t)}${linkList(t.links)}
     <footer><small class="${isLate(t) ? 'late' : ''}">${isLate(t) ? 'Overdue since ' : 'Due '}${dm(t.end)}</small><select data-change="status" data-id="${esc(t.id)}" aria-label="Status of ${esc(t.title)}"${can ? '' : ' disabled'}>${options(STATUSES, t.status)}</select></footer></article>`; }).join('')}<p class="muted">${isManager() ? 'Drag a card here' : 'No tasks'}</p></div></section>`; }).join('')}</div>`;
@@ -175,19 +209,26 @@ const dayWidth = () => (ui.zoom === 'day' ? 34 : 12);
 const fitDays = () => Math.ceil((document.getElementById('view').clientWidth - 72 - (innerWidth >= 1680 ? 340 : innerWidth > 900 ? 260 : 132)) / dayWidth());
 export function ganttView() {
   const list = chosen().filter((t) => t.start && t.end), w = dayWidth(), now = today();
-  const head = `<div class="bar"><h2>Gantt</h2>${memberFilter()}<div class="seg" role="group" aria-label="Zoom level"><button data-act="zoom" data-n="day" aria-pressed="${ui.zoom === 'day'}">Day</button><button data-act="zoom" data-n="week" aria-pressed="${ui.zoom === 'week'}">Week</button></div></div>`;
-  if (!list.length) return `${head}<p class="empty">No tasks to show yet.</p>`;
+  const top = head('Gantt', group('zoom', 'Time scale', `<div class="seg">${[['day', 'Day'], ['week', 'Week']].map(([k, l]) => `<button id="opt-z-${k}" data-act="zoom" data-n="${k}" aria-pressed="${ui.zoom === k}">${l}</button>`).join('')}</div>`, nowButton(false)), peopleGroup());
+  if (!list.length) return `${top}<p class="empty">No tasks to show yet.</p>`;
   const from = monday(list.reduce((m, t) => (t.start < m ? t.start : m), now)), last = list.reduce((m, t) => (t.end > m ? t.end : m), now);
   const total = Math.min(800, Math.max(diffDays(from, last) + 8, fitDays(), 28)); ui.start = from;
   const days = Array.from({ length: total }, (_, i) => addDays(from, i));
   const months = []; for (const d of days) { const k = d.slice(0, 7); if (months.at(-1)?.k === k) months.at(-1).n++; else months.push({ k, n: 1 }); }
   const groups = people().map(([id, name]) => ({ id, name, list: list.filter((t) => (store.get('members', t.memberId) ? t.memberId : '') === id).sort((a, b) => (a.start < b.start ? -1 : 1)) })).filter((g) => g.list.length);
-  return `${head}${isManager() ? '<p class="hint">On a computer, drag a bar to reschedule it, or drag its right edge to change the due date.</p>' : ''}<div class="gantt${isManager() ? '' : ' locked'}" id="gantt" style="--w:${w}px;--n:${total}"><div class="gin">
+  // Ngày lễ trong khoảng đang vẽ: tô cả cột và ghi tên ở một hàng riêng, tên được tràn sang phải tới ngày lễ kế tiếp.
+  const end = addDays(from, total - 1), off = holidays().filter((x) => x.end >= from && x.start <= end).map((x) => ({ ...x, at: Math.max(0, diffDays(from, x.start)), n: diffDays(x.start < from ? from : x.start, x.end > end ? end : x.end) + 1 }));
+  const tip = (x) => esc(`${x.name}, ${dates(x.start, x.end)}${x.note ? `. ${x.note}` : ''}`);
+  const dayCell = (d) => { const x = holidayOn(d, off); return `<span class="${isWeekend(d) ? 'we ' : ''}${x ? 'hol ' : ''}${d === now ? 'now' : ''}" style="width:${w}px"${x ? ` title="${tip(x)}"` : ''}><small>${weekday(d)}</small>${d.slice(8)}</span>`; };
+  const weekCell = (d) => `<span class="${d === monday(now) ? 'now' : ''}" style="width:${7 * w}px" title="Week ${weekNo(d)}: ${dates(d, addDays(d, 6))}"><b>Week ${weekNo(d)}</b><small>${dm(d)}</small></span>`;
+  return `${top}${isManager() ? '<p class="hint">On a computer, drag a bar to reschedule it, or drag its right edge to change the due date.</p>' : ''}<div class="gantt${isManager() ? '' : ' locked'}" id="gantt" style="--w:${w}px;--n:${total};--top:${off.length ? 94 : 68}px"><div class="gin">
+  <div class="gshade" aria-hidden="true">${off.map((x) => `<i style="--at:${x.at};--len:${x.n}"></i>`).join('')}</div>
   <div class="grow ghead"><div class="gname"></div><div class="gtrack">${months.map((m) => `<span class="mon" style="width:${m.n * w}px">${m.n * w > 80 ? `<b>${monthYear(m.k)}</b>` : ''}</span>`).join('')}</div></div>
-  <div class="grow ghead days"><div class="gname">Task</div><div class="gtrack">${days.map((d) => (ui.zoom === 'day' ? `<span class="${d === now ? 'now' : ''}" style="width:${w}px"><small>${weekday(d)}</small>${d.slice(8)}</span>` : parse(d).getDay() === 1 ? `<span style="width:${7 * w}px">${dm(d)}</span>` : '')).join('')}</div></div>
+  ${off.length ? `<div class="grow ghead hols"><div class="gname">Holidays</div><div class="gtrack">${off.map((x, i) => `<b title="${tip(x)}" style="left:${x.at * w}px;min-width:${x.n * w}px;max-width:${((off[i + 1]?.at ?? total) - x.at) * w}px">${esc(x.name)}</b>`).join('')}</div></div>` : ''}
+  <div class="grow ghead days"><div class="gname">Task</div><div class="gtrack">${days.map((d) => (ui.zoom === 'day' ? dayCell(d) : parse(d).getDay() === 1 ? weekCell(d) : '')).join('')}</div></div>
   ${groups.map((g) => `<div class="grow ggroup"><div class="gname">${avatar(store.get('members', g.id), true)}${esc(g.name)}</div><div class="gtrack"></div></div>${g.list.map((t) => { const x = diffDays(from, t.start), n = Math.max(1, diffDays(t.start, t.end) + 1); return `<div class="grow"><div class="gname"><button class="link" data-act="task" data-id="${esc(t.id)}">${esc(t.title)}</button></div><div class="gtrack"><div class="gbar ${esc(t.status)}${isLate(t) ? ' overdue' : ''}" data-id="${esc(t.id)}" title="${esc(t.title)}: ${dm(t.start)} to ${dm(t.end)}, ${num(t.progress)}%" style="left:${x * w}px;width:${n * w - 2}px;--p:${clamp(num(t.progress), 0, 100)}"><i></i><b>${num(t.progress)}%</b><u></u></div></div></div>`; }).join('')}`).join('')}
   <div class="gnow" style="--x:${diffDays(from, now)}"></div></div></div>
-  <p class="legend"><span class="k doing">In progress</span><span class="k blocked">Blocked</span><span class="k done">Done</span><span class="k todo">To do</span><span class="k overdue">Red outline: overdue</span></p>`;
+  <p class="legend"><span class="k doing">In progress</span><span class="k blocked">Blocked</span><span class="k done">Done</span><span class="k todo">To do</span><span class="k overdue">Red outline: overdue</span><span class="k weekend">Weekend</span><span class="k holiday">Holiday</span></p>`;
 }
 export function bindGantt(root, setBusy) {
   const box = root.querySelector('#gantt'); if (!box) return;
@@ -208,4 +249,4 @@ export function bindGantt(root, setBusy) {
   });
   box.addEventListener('click', (e) => { const bar = e.target.closest('.gbar'); if (bar && (e.pointerType !== 'mouse' || !isManager())) editTask(bar.dataset.id); });
 }
-export const scrollToToday = (root) => { const b = root.querySelector('#gantt'); if (b && ui.start) b.scrollLeft = Math.max(0, (diffDays(ui.start, today()) - Math.max(3, Math.floor(fitDays() * .3))) * dayWidth()); };
+export const scrollToToday = (root, behavior = 'instant') => { const b = root.querySelector('#gantt'); if (b && ui.start) b.scrollTo({ left: Math.max(0, (diffDays(ui.start, today()) - Math.max(3, Math.floor(fitDays() * .3))) * dayWidth()), behavior }); };

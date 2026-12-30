@@ -5,7 +5,9 @@ import { applyProgress, applyStatus, askFor, settle, levelOf, PRIORITIES, IMPORT
 import { GraphAdapter } from '../js/adapters/graph.js';
 import { explain, checkConfig } from '../js/auth.js';
 import { access, canUpdate, isManager, canCreate, hasExtras, oldDatabase } from '../js/access.js';
-import { splitLinks, safeLink, fileKind, plain } from '../js/util.js';
+import { splitLinks, safeLink, fileKind, plain, weekNo, isWeekend, dates, addDays } from '../js/util.js';
+import { vietnam, holidays, holidayOn, missingYear, saveHolidays } from '../js/holidays.js';
+import { store } from '../js/store.js';
 
 const L = 'https://contoso-my.sharepoint.com/:f:/p/an/IgAbc';
 test('link: nhận thư mục, bỏ email, tách link dán lặp', () => {
@@ -88,4 +90,24 @@ test('mức Priority, Important và tìm tên không dấu', () => {
 test('cơ sở dữ liệu bản cũ: member chưa tạo được việc, admin được nhắc', () => {
   Object.assign(access, { role: 'member', memberId: 'm1', email: 'a@b.c' }); assert.equal(canCreate(), false); access.schema = 2; assert.deepEqual([canCreate(), hasExtras()], [true, false]); access.schema = 3; assert.equal(hasExtras(), true);
   access.role = 'admin'; assert.equal(oldDatabase(), false); delete access.schema; assert.equal(oldDatabase(), true); assert.equal(canCreate(), true); Object.assign(access, { memberId: '', email: '' }); assert.equal(oldDatabase(), false);
+});
+test('tuần bắt đầu từ thứ Hai, số tuần theo ISO 8601', () => {
+  const cases = { '2026-01-01': 1, '2026-12-27': 52, '2026-12-28': 53, '2027-01-03': 53, '2027-01-04': 1, '2027-12-31': 52, '2028-01-02': 52, '2028-01-03': 1, '2024-12-30': 1 };
+  for (const [d, n] of Object.entries(cases)) assert.equal(weekNo(d), n, d);
+  assert.deepEqual(['2027-01-01', '2027-01-02', '2027-01-03', '2027-01-04'].map(isWeekend), [false, true, true, false]);
+  assert.deepEqual([dates('2027-02-04', '2027-02-10'), dates('2026-12-28', '2027-01-03'), dates('2027-04-16', '2027-04-16')], ['4 – 10 Feb', '28 Dec – 3 Jan', '16 Apr']);
+});
+test('ngày lễ Việt Nam có sẵn, sửa được, thêm từng năm', async () => {
+  const count = (y) => vietnam(y).reduce((n, x) => { let k = 1; for (let d = x.start; d < x.end; d = addDays(d, 1)) k++; return n + k; }, 0);
+  for (let y = 2026; y <= 2035; y++) { const l = vietnam(y); assert.equal(l.length, y === 2026 ? 6 : 7, y); assert.ok(l.every((x, i) => x.start <= x.end && x.start.startsWith(y) && x.id === `vn-${x.start}` && (!i || l[i - 1].end < x.start)), y); assert.ok(count(y) >= 12, y); }
+  assert.deepEqual(vietnam(2036), []);
+  const box = new Map(), real = { get: store.get, save: store.save, refresh: store.refresh }; let fresh = 0;
+  Object.assign(store, { get: (c, id) => box.get(id), save: async (c, r) => { box.set(r.id, r); return r; }, refresh: async () => { fresh++; } });
+  try {
+    assert.equal(holidays().length, 13); assert.equal(holidayOn('2027-02-06').name, 'Lunar New Year (Tet)'); assert.equal(holidayOn('2027-02-11'), undefined); assert.equal(missingYear('2026'), '2028');
+    await saveHolidays((l) => [...l, ...vietnam(2028)]); assert.equal(holidays().length, 20); assert.equal(missingYear('2026'), '2029');
+    await saveHolidays((l) => l.filter((x) => x.id !== 'vn-2027-01-01').concat({ id: 'h1', start: '2026-12-31', end: '2026-12-31', name: 'Company day', note: '' }), true); assert.equal(fresh, 1); assert.equal(holidayOn('2027-01-01'), undefined); assert.equal(holidayOn('2026-12-31').name, 'Company day');
+    const starts = holidays().map((x) => x.start); assert.deepEqual(starts, [...starts].sort());
+    box.set('holidays', { id: 'holidays', list: [] }); assert.deepEqual(holidays(), []); box.set('holidays', { id: 'holidays', list: [{ start: 'x' }, null, { id: 'a', name: 'Ok', start: '2027-01-02', end: '2027-01-02' }] }); assert.equal(holidays().length, 1);
+  } finally { Object.assign(store, real); }
 });

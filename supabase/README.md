@@ -94,7 +94,7 @@ Admin cũng có thể tự thêm người bằng **Add account**. Người đó 
 | Đổi ngày bắt đầu, Due date (CP); xóa việc | ✔ | ✔ | gửi yêu cầu, Admin hoặc Supervisor duyệt |
 | Giao việc cho người khác | ✔ | ✔ | gửi yêu cầu, người được giao, Supervisor hoặc Admin đồng ý |
 | Duyệt yêu cầu | ✔ | ✔ | chỉ việc được giao cho mình |
-| Tên dự án, danh sách thành viên | ✔ | ✔ | |
+| Tên dự án, danh sách thành viên, ngày nghỉ lễ | ✔ | ✔ | |
 | Cập nhật tiến độ và báo cáo ngày | tất cả | tất cả | việc của mình |
 | Xem | tất cả | tất cả | tất cả |
 
