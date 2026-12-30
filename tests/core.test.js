@@ -1,10 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { parseShareLink, encodeShareUrl } from '../js/link.js';
-import { applyProgress, applyStatus } from '../js/model.js';
+import { applyProgress, applyStatus, askFor, settle, dueChoices, startChoices } from '../js/model.js';
 import { GraphAdapter } from '../js/adapters/graph.js';
 import { explain, checkConfig } from '../js/auth.js';
-import { access, canUpdate, isManager } from '../js/access.js';
+import { access, canUpdate, isManager, canCreate, oldDatabase } from '../js/access.js';
 import { splitLinks, safeLink, linkName } from '../js/util.js';
 
 const L = 'https://contoso-my.sharepoint.com/:f:/p/an/IgAbc';
@@ -64,4 +64,19 @@ test('link đính kèm: chỉ nhận http và https', () => {
   assert.deepEqual(splitLinks(' https://a.com/x \n\nhttps://a.com/x https://b.com '), ['https://a.com/x', 'https://b.com']); assert.equal(splitLinks('').length, 0);
   for (const x of ['javascript:alert(1)', 'data:text/html,x', 'abc', 'file:///c:/a']) assert.equal(safeLink(x), '');
   assert.equal(linkName('https://contoso.sharepoint.com/:x:/s/a/Eab?e=1'), 'Excel file'); assert.equal(linkName('https://a.com/d/B%C3%A1o%20c%C3%A1o.pdf'), 'Báo cáo.pdf'); assert.equal(linkName('https://www.a.com/abc'), 'a.com');
+});
+test('xin duyệt: member đổi ngày hoặc giao người khác thì thành yêu cầu', () => {
+  const t = { id: 't', title: 'A', memberId: 'me', start: '2026-01-01', end: '2026-01-05', asks: { remove: { by: 'me', at: 'x' } } }, same = { title: 'B', memberId: 'me', start: t.start, end: t.end, why: '' };
+  assert.deepEqual(askFor(t, same, 'me', 'now'), { ...t, title: 'B' });
+  const a = askFor(t, { ...same, end: '2026-01-09', memberId: 'b', why: 'late' }, 'me', 'now');
+  assert.deepEqual([a.end, a.memberId, a.title, 'why' in a], ['2026-01-05', 'me', 'B', false]); assert.deepEqual(a.asks, { remove: { by: 'me', at: 'x' }, dates: { by: 'me', at: 'now', start: '2026-01-01', end: '2026-01-09', why: 'late' }, assign: { by: 'me', at: 'now', to: 'b' } });
+  assert.deepEqual(settle(a, { memberId: 'me', start: t.start, end: '2026-02-01' }).asks, { remove: a.asks.remove, assign: a.asks.assign }); assert.deepEqual(Object.keys(settle(a, { memberId: 'c', start: t.start, end: t.end }).asks), ['remove', 'dates']);
+});
+test('ngày chọn sẵn: đúng thứ tự, không trùng', () => {
+  assert.deepEqual(dueChoices('2026-12-30').map(([d]) => d), ['2026-12-30', '2026-12-31', '2027-01-02', '2027-01-06', '2027-01-13']); assert.ok(dueChoices('2026-02-10').some(([d, l]) => d === '2026-02-28' && l === 'End of month'));
+  assert.deepEqual(startChoices('2026-12-30').map(([d]) => d), ['2026-12-30', '2026-12-31', '2027-01-04']); assert.deepEqual(startChoices('2026-12-27').map(([, l]) => l), ['Today', 'Tomorrow']); assert.equal(startChoices('2026-12-28').at(-1)[0], '2027-01-04');
+});
+test('cơ sở dữ liệu bản cũ: member chưa tạo được việc, admin được nhắc', () => {
+  Object.assign(access, { role: 'member', memberId: 'm1', email: 'a@b.c' }); assert.equal(canCreate(), false); access.schema = 2; assert.equal(canCreate(), true);
+  access.role = 'admin'; assert.equal(oldDatabase(), false); delete access.schema; assert.equal(oldDatabase(), true); assert.equal(canCreate(), true); Object.assign(access, { memberId: '', email: '' }); assert.equal(oldDatabase(), false);
 });

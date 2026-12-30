@@ -15,7 +15,7 @@ Settings > Pages > Deploy from a branch > `main` / root. Repo private cần gói
 Trang Pages ai có địa chỉ cũng mở được, nhưng chỉ thấy dữ liệu mẫu hoặc cổng đăng nhập.
 
 ## Đăng nhập và cơ sở dữ liệu Supabase
-Điền `supabase.url` và `supabase.key` trong `config.js` thì app bắt buộc đăng nhập. Ai cũng tự đăng ký được, admin duyệt rồi mới xem được dữ liệu. App phân quyền Admin, Supervisor, Member và dùng chung một cơ sở dữ liệu. Để trống thì app chạy như cũ với dữ liệu mẫu hoặc thư mục trên máy.
+Điền `supabase.url` và `supabase.key` trong `config.js` thì app bắt buộc đăng nhập. Ai cũng tự đăng ký được, admin duyệt rồi mới xem được dữ liệu. App phân quyền Admin, Supervisor, Member và dùng chung một cơ sở dữ liệu. Member tạo được việc mới; đổi ngày, xóa hoặc giao cho người khác thì phải được duyệt. Để trống thì app chạy như cũ với dữ liệu mẫu hoặc thư mục trên máy.
 Cách cài đặt từng bước: [supabase/README.md](supabase/README.md). File đính kèm được lưu dưới dạng link trong công việc và báo cáo ngày.
 
 ## Hai cách kết nối dữ liệu khi không dùng Supabase

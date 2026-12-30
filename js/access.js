@@ -5,4 +5,8 @@ export const ROLES = [['admin', 'Admin'], ['supervisor', 'Supervisor'], ['member
 export const access = { role: 'admin', memberId: '', email: '' };
 export const isAdmin = () => access.role === 'admin';
 export const isManager = () => access.role === 'admin' || access.role === 'supervisor';
+// Bản schema.sql cũ (chưa có số schema) không cho Member tạo việc và không có bước duyệt.
+export const hasRequests = () => access.schema >= 2;
+export const canCreate = () => isManager() || hasRequests();
+export const oldDatabase = () => isAdmin() && !!access.email && !hasRequests();
 export const canUpdate = (task) => isManager() || (!!access.memberId && task?.memberId === access.memberId);

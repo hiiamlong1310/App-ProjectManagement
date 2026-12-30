@@ -1,11 +1,10 @@
 import { esc, today, addDays, diffDays, dm, dmy, monthYear, weekday, parse, monday, newId, num, clamp, splitLinks } from '../util.js';
 import { store } from '../store.js';
-import { STATUSES, PRIORITIES, nameOf, isLate, applyProgress, applyStatus } from '../model.js';
+import { STATUSES, PRIORITIES, nameOf, isLate, applyProgress, applyStatus, askFor, settle, dueChoices, startChoices, laterChoices } from '../model.js';
 import { form, people, options, quick, tagFor, pill, meter, figure, avatar, linkList, linkFields, linkProblem } from '../ui.js';
-import { isManager, canUpdate } from '../access.js';
+import { access, isManager, canUpdate, hasRequests, oldDatabase } from '../access.js';
 import { icon } from '../icons.js';
-
-const addTask = () => (!isManager() ? '' : `<button class="primary" data-act="task-new">${icon('plus')}Add task</button>`);
+import { dragCards } from './drag.js';
 
 const who = (id) => store.get('members', id)?.name ?? 'Unassigned';
 export const ui = { member: '', zoom: 'day', day: today(), start: null };
@@ -13,28 +12,98 @@ const byEnd = (a, b) => (a.end < b.end ? -1 : a.end > b.end ? 1 : 0);
 const chosen = () => store.all('tasks').filter((t) => !ui.member || t.memberId === ui.member);
 export const memberFilter = () => `<label class="inline">Assignee <select id="flt-member" data-change="member">${options(people('Everyone'), ui.member)}</select></label>`;
 
-export function editTask(id) {
-  const t = store.get('tasks', id) ?? { id: newId('t'), title: '', memberId: ui.member || store.me, start: today(), end: addDays(today(), 3), status: 'todo', progress: 0, priority: 'normal', note: '' };
-  // Member chỉ sửa tiến độ, ghi chú và link trong việc của mình. Việc của người khác thì chỉ xem.
-  const tag = tagFor('tasks', t.id), isNew = !store.get('tasks', id), lock = !isManager(), view = !canUpdate(t);
-  form({
-    title: isNew ? 'Add task' : view ? 'Task details' : 'Edit task',
+// Mình đứng đầu danh sách, để thường chỉ cần bấm Enter là giao cho chính mình.
+const assignees = (blank) => [...people().filter(([id]) => id), ...(blank ? [['', 'Unassigned']] : [])].sort(([a], [b]) => (b === store.me) - (a === store.me))
+  .map(([id, name]) => [id, id && id === store.me ? `${name} (me)` : name, '', avatar(store.get('members', id), true)]);
+const DUE = 'Due date (CP)';
+const HANDOVER = 'This person, a supervisor or an admin must accept first. Until then the task stays with you.';
+const now = () => new Date().toISOString();
+
+// Tạo nhanh: chỉ cần gõ tên. Mọi mục khác đã có sẵn lựa chọn mặc định, bấm để đổi.
+export function newTask(status = 'todo') {
+  const id = newId('t'), day = today(), lock = !isManager(), seen = new Set();
+  const recent = store.all('tasks').sort((a, b) => ((a.updatedAt ?? '') < (b.updatedAt ?? '') ? 1 : -1)).map((t) => t.title).filter((x) => !seen.has(x) && seen.add(x)).slice(0, 3);
+  const f = form({
+    title: status === 'todo' ? 'New task' : `New task: ${nameOf(STATUSES, status)}`, saveLabel: 'Create task', done: (v) => (lock && v.memberId !== store.me ? `Task created. Waiting for ${who(v.memberId)} to accept` : 'Task created'), wide: true,
     fields: [
-      { name: 'title', label: 'Task name', value: t.title, required: true, disabled: lock },
-      { name: 'memberId', label: 'Assignee', type: 'select', options: people(), value: t.memberId, half: true, disabled: lock },
-      { name: 'priority', label: 'Priority', type: 'select', options: PRIORITIES, value: t.priority, half: true, disabled: lock },
-      { name: 'start', label: 'Start date', type: 'date', value: t.start, required: true, half: true, disabled: lock },
-      { name: 'end', label: 'Due date', type: 'date', value: t.end, required: true, half: true, disabled: lock },
-      { name: 'progress', label: 'Progress', type: 'range', value: t.progress, disabled: view },
-      { name: 'blocked', label: 'Blocked, needs help', type: 'check', value: t.status === 'blocked', disabled: view },
-      { name: 'note', label: 'Notes', type: 'area', value: t.note, disabled: view },
-      ...linkFields(t.links, view),
+      { name: 'title', label: 'Task name', value: '', required: true, auto: 'off' },
+      ...(recent.length ? [{ type: 'html', html: `<div class="pick" role="group" aria-labelledby="l-recent"><span class="lab" id="l-recent">Or reuse a name</span><div class="opts">${recent.map((x) => `<button type="button" class="reuse" data-name="${esc(x)}">${esc(x)}</button>`).join('')}</div></div>` }] : []),
+      { name: 'memberId', label: 'Assignee', type: 'chips', options: assignees(!lock), value: store.me, hint: lock ? HANDOVER : '', hintOff: true },
+      { name: 'end', label: DUE, type: 'day', options: dueChoices(day), value: addDays(day, 3) },
+      { name: 'priority', label: 'Priority', type: 'chips', options: PRIORITIES, value: 'normal' },
+      { name: 'start', label: 'Start date', type: 'day', options: startChoices(day), value: day },
+      { type: 'html', html: '<details class="more"><summary>Notes and links (optional)</summary><div class="fields">' }, { name: 'note', label: 'Notes', type: 'area', value: '', rows: 2 }, ...linkFields([]), { type: 'html', html: '</div></details>' },
     ],
-    check: (v) => (v.end < v.start ? 'The due date must be on or after the start date.' : linkProblem(v.links)),
-    onSave: view ? null : ({ progress, blocked, links, ...rest }, force) => { const v = { ...(lock ? { note: rest.note } : rest), links: splitLinks(links) }; return store.save('tasks', applyProgress({ ...t, ...v, status: num(progress) === 0 && num(t.progress) === 0 && t.status === 'todo' ? 'todo' : t.status === 'blocked' ? 'doing' : t.status }, progress, blocked), tag(force)); },
-    onDelete: isNew || lock ? null : () => store.remove('tasks', t.id, tag()),
+    check: checkTask,
+    onSave: ({ links, start, end, ...v }) => {
+      const t = applyStatus({ id, memberId: store.me, status, progress: 0, start, end }, status), all = { ...v, start, end, links: splitLinks(links) };
+      return store.save('tasks', lock ? askFor(t, all, store.me, now()) : { ...t, ...all });
+    },
+  });
+  f.querySelectorAll('.reuse').forEach((b) => { b.onclick = () => { f.elements.title.value = b.dataset.name; f.elements.title.removeAttribute('aria-invalid'); f.elements.title.focus(); }; });
+  // Dời ngày bắt đầu qua ngày hạn thì ngày hạn dời theo, giữ nguyên số ngày làm.
+  let from = day; f.elements.start.addEventListener('change', (e) => { const s = e.target.value, d = f.elements.end; if (s && d.value < s) { d.value = addDays(s, Math.max(0, diffDays(from, d.value))); d.dispatchEvent(new Event('change', { bubbles: true })); } from = s || from; });
+  if (lock) f.addEventListener('change', () => { f.querySelector('#h-memberId').hidden = f.elements.memberId.value === store.me; });
+}
+const checkTask = (v) => (v.end < v.start ? 'The due date must be on or after the start date.' : linkProblem(v.links));
+
+export function editTask(id) {
+  const t = store.get('tasks', id); if (!t) return;
+  // Việc của mình: Member sửa ngay được tên, ưu tiên, tiến độ, ghi chú, link. Đổi ngày, giao người khác, xóa thì gửi yêu cầu. Việc của người khác thì chỉ xem.
+  const tag = tagFor('tasks', t.id), view = !canUpdate(t), ask = !isManager(), lock = view || (ask && !hasRequests()), asks = Object.entries(t.asks ?? {});
+  const f = form({
+    title: view ? 'Task details' : 'Edit task', wide: true, done: (v) => (ask && !lock && (v.start !== t.start || v.end !== t.end || v.memberId !== t.memberId) ? 'Saved. Your request was sent for approval' : 'Saved'),
+    fields: [
+      ...(asks.length ? [{ type: 'html', html: `<div class="warn">${asks.map(([kind, a]) => `<p>${icon('clock')}<span>Waiting for approval: ${esc(describe(t, kind, a))}</span></p>`).join('')}</div>` }] : []),
+      { name: 'title', label: 'Task name', value: t.title, required: true, disabled: lock },
+      { name: 'memberId', label: 'Assignee', type: 'chips', options: assignees(!ask || !t.memberId), value: t.memberId, disabled: lock, hint: ask ? HANDOVER : '', hintOff: true },
+      { name: 'end', label: DUE, type: 'day', options: laterChoices(t.end), value: t.end, disabled: lock },
+      { name: 'start', label: 'Start date', type: 'day', options: [], value: t.start, disabled: lock },
+      ...(ask && !lock ? [{ type: 'html', html: '<div class="why" hidden><p class="tip">A supervisor or an admin must approve new dates. The current dates stay until then.</p>' }, { name: 'why', label: 'Reason for the new dates (optional)', value: '' }, { type: 'html', html: '</div>' }] : []),
+      { name: 'priority', label: 'Priority', type: 'chips', options: PRIORITIES, value: t.priority || 'normal', disabled: lock },
+      { name: 'progress', label: 'Progress', type: 'range', value: t.progress, half: true, disabled: view },
+      { name: 'blocked', label: 'Blocked, needs help', type: 'check', value: t.status === 'blocked', half: true, disabled: view },
+      { name: 'note', label: 'Notes', type: 'area', value: t.note, rows: 3, half: !view, disabled: view },
+      ...linkFields(t.links, view).map((x) => (x.name ? { ...x, rows: 3, half: true } : x)),
+    ],
+    check: checkTask,
+    onSave: view ? null : async ({ progress, blocked, links, ...rest }, force) => {
+      let cur = t; if (force && ask) { await store.refresh(); cur = store.get('tasks', t.id) ?? t; } // ghi đè nhưng không kéo lùi phần đã được duyệt
+      const v = { ...(lock ? { note: rest.note } : rest), links: splitLinks(links) };
+      const next = lock ? { ...cur, ...v } : ask ? askFor({ ...cur, start: t.start, end: t.end, memberId: t.memberId }, v, store.me, now()) : settle(cur, v);
+      if (ask) Object.assign(next, { start: cur.start, end: cur.end, memberId: cur.memberId });
+      return store.save('tasks', applyProgress({ ...next, status: num(progress) === 0 && num(t.progress) === 0 && t.status === 'todo' ? 'todo' : t.status === 'blocked' ? 'doing' : t.status }, progress, blocked), tag(force));
+    },
+    onDelete: lock || (ask && t.asks?.remove) ? null : ask ? () => store.save('tasks', { ...t, asks: { ...t.asks, remove: { by: store.me, at: now() } } }, tag()) : () => store.remove('tasks', t.id, tag()),
+    ...(ask ? { del: ['Ask to delete', 'Click again to send', 'Request sent. A supervisor or an admin will decide'] } : {}),
+  });
+  if (ask && !lock) f.addEventListener('change', () => {
+    f.querySelector('.why').hidden = f.elements.end.value === t.end && f.elements.start.value === t.start;
+    f.querySelector('#h-memberId').hidden = f.elements.memberId.value === t.memberId;
   });
 }
+
+/* ---------- Yêu cầu chờ duyệt ---------- */
+const range = (t, a) => [a.end !== t.end ? `${DUE.toLowerCase().replace('cp', 'CP')} ${dm(t.end)} to ${dm(a.end)}` : '', a.start !== t.start ? `start date ${dm(t.start)} to ${dm(a.start)}` : ''].filter(Boolean).join(', ') || 'no change to the dates';
+const describe = (t, kind, a) => (kind === 'dates' ? range(t, a) : kind === 'remove' ? 'delete this task' : `give this task to ${a.to === access.memberId ? 'you' : who(a.to)}`);
+const requests = () => store.all('tasks').flatMap((t) => Object.entries(t.asks ?? {}).map(([kind, a]) => ({ t, kind, a }))).sort((x, y) => (x.a.at < y.a.at ? -1 : 1));
+const forMe = ({ kind, a }) => isManager() || (kind === 'assign' && a.to === access.memberId);
+export const toDecide = () => requests().filter(forMe);
+function requestsPanel() {
+  const decide = toDecide(), mine = requests().filter((r) => !forMe(r) && r.t.memberId === access.memberId), since = new Date(Date.now() - 3 * 864e5).toISOString();
+  const answers = access.memberId ? store.all('tasks').filter((t) => t.answer?.to === access.memberId && t.answer.by !== access.memberId && t.answer.at > since).sort((a, b) => (a.answer.at < b.answer.at ? 1 : -1)) : [];
+  if (!decide.length && !mine.length && !answers.length) return '';
+  const row = (t, by, text, more, acts, tone = '') => `<li class="${tone}">${avatar(store.get('members', by), true)}<div><p>${text}</p><small>${more}</small></div><div class="acts">${acts}</div></li>`;
+  const task = (t) => `<button class="link" data-act="task" data-id="${esc(t.id)}">${esc(t.title)}</button>`;
+  const data = ({ t, kind, a }) => `data-id="${esc(t.id)}" data-n="${kind}" data-at="${esc(a.at)}"`;
+  const WANT = { dates: 'wants to change the dates of', remove: 'wants to delete', assign: 'wants to hand over' }, DID = { dates: 'the new dates of', remove: 'deleting', assign: 'the handover of' };
+  return `${decide.length ? `<section class="panel asks"><h3>${icon('clock')}Waiting for your approval<span>${decide.length}</span></h3><ul>${decide.map((r) => { const { t, kind, a } = r, own = kind === 'assign' && a.to === access.memberId;
+    return row(t, a.by, `<b>${esc(who(a.by))}</b> ${WANT[kind]} ${task(t)}`, `${esc(describe(t, kind, a).replace(/^./, (c) => c.toUpperCase()))}${a.why ? `. Reason: ${esc(a.why)}` : ''}`, `<button data-act="decline" ${data(r)}>${icon('close')}Decline</button><button class="primary" data-act="accept" ${data(r)}>${icon('check')}${own ? 'Accept' : 'Approve'}</button>`); }).join('')}</ul></section>` : ''}
+  ${mine.length || answers.length ? `<section class="panel asks"><h3>Your requests</h3><ul>${mine.map((r) => row(r.t, r.kind === 'assign' ? r.a.to : r.a.by, task(r.t), `${pill('t-butter', 'Waiting', 'clock')} ${esc(describe(r.t, r.kind, r.a))}`, `<button data-act="withdraw" ${data(r)}>Withdraw</button>`)).join('')}${answers.map((t) => row(t, t.answer.by, task(t), `${t.answer.ok ? pill('t-mint', 'Approved', 'check') : pill('t-rose', 'Declined', 'close')} ${esc(who(t.answer.by))} ${t.answer.ok ? 'approved' : 'declined'} ${DID[t.answer.kind] ?? 'your request'} this task`, '')).join('')}</ul></section>` : ''}`;
+}
+const SAID = { dates: ['Dates changed', 'Dates kept'], remove: ['Task deleted', 'Task kept'], assign: ['Task handed over', 'Handover declined'] };
+export const decide = (d, ok) => quick(() => store.decide(d.id, d.n, ok, d.at), SAID[d.n]?.[ok ? 0 : 1]);
+export const withdraw = (d) => { const t = store.get('tasks', d.id); if (!t?.asks?.[d.n]) return; const { [d.n]: _, ...asks } = t.asks; return quick(() => store.save('tasks', { ...t, asks }), 'Request withdrawn'); };
 
 export function dailyUpdate(taskId) {
   const t = store.get('tasks', taskId); if (!t || !canUpdate(t)) return;
@@ -60,6 +129,8 @@ export function dailyUpdate(taskId) {
   });
 }
 
+export const OLD_DB = '<p class="warn"><b>The database needs an update.</b> Run the latest supabase/schema.sql in the Supabase SQL Editor. Until then, members cannot create tasks or send requests. Your data is kept.</p>';
+
 export function todayView() {
   const day = ui.day, ups = store.all('updates').filter((u) => u.date === day);
   const open = store.all('tasks').filter((t) => (t.start <= day && t.status !== 'done') || ups.some((u) => u.taskId === t.id));
@@ -67,39 +138,36 @@ export function todayView() {
     .map((m) => ({ m, list: open.filter((t) => (store.get('members', t.memberId) ? t.memberId : '') === m.id).sort(byEnd) })).filter((g) => (g.list.length || g.m.id) && (!ui.member || g.m.id === ui.member));
   const withWork = groups.filter((g) => g.m.id && g.list.length), sent = withWork.filter((g) => ups.some((u) => u.memberId === g.m.id));
   const late = open.filter((t) => isLate(t, day)).length, stuck = open.filter((t) => t.status === 'blocked').length;
-  return `<div class="bar"><h2>Daily progress, ${dmy(day)}</h2><div class="stepper"><button data-act="day" data-n="-1" aria-label="Previous day">${icon('prev')}</button><input type="date" id="day" data-change="day" value="${day}" aria-label="Choose a date"><button data-act="day" data-n="1" aria-label="Next day">${icon('next')}</button></div>${memberFilter()}${addTask()}</div>
+  return `<div class="bar"><h2>Daily progress, ${dmy(day)}</h2><div class="stepper"><button data-act="day" data-n="-1" aria-label="Previous day">${icon('prev')}</button><input type="date" id="day" data-change="day" value="${day}" aria-label="Choose a date"><button data-act="day" data-n="1" aria-label="Next day">${icon('next')}</button></div>${memberFilter()}</div>
   <dl class="figures">${figure('t-lilac', 'users', 'People updated', `${sent.length}/${withWork.length}`)}${figure('t-blue', 'list', 'Open tasks', open.filter((t) => t.status !== 'done').length)}${figure(late ? 't-rose' : 't-mint', late ? 'clock' : 'check', 'Overdue', late)}${figure(stuck ? 't-peach' : 't-mint', stuck ? 'alert' : 'check', 'Blocked', stuck)}</dl>
-  ${groups.map(({ m, list }) => `<section class="person"><div class="phead">${avatar(m)}<h3>${esc(m.name)}<small>${esc(m.role)}</small></h3>${m.id && list.length ? (ups.some((u) => u.memberId === m.id) ? pill('t-mint', 'Updated', 'check') : pill('t-slate', 'Not updated', 'clock')) : ''}</div>${list.length ? `<ul class="rows">${list.map((t) => {
+  ${oldDatabase() ? OLD_DB : ''}${requestsPanel()}
+  <div class="people">${groups.map(({ m, list }) => `<section class="person"><div class="phead">${avatar(m)}<h3>${esc(m.name)}<small>${esc(m.role)}</small></h3>${m.id && list.length ? (ups.some((u) => u.memberId === m.id) ? pill('t-mint', 'Updated', 'check') : pill('t-slate', 'Not updated', 'clock')) : ''}</div>${list.length ? `<ul class="rows">${list.map((t) => {
     const u = ups.find((x) => x.taskId === t.id);
     return `<li class="${esc(t.status)}"><div class="what"><button class="link" data-act="task" data-id="${esc(t.id)}">${esc(t.title)}</button><small>${pill(t.status, nameOf(STATUSES, t.status))}<span class="${isLate(t, day) ? 'late' : ''}">${isLate(t, day) ? 'Overdue since ' : 'Due '}${dm(t.end)}</span></small></div>
     ${meter(u?.progress ?? t.progress)}
     <div class="said">${u ? `${esc(u.done)}${u.issue ? `<em>Issue: ${esc(u.issue)}</em>` : ''}` : '<span class="muted">No update for this day</span>'}${linkList([...new Set([...(u?.links ?? []), ...(t.links ?? [])])])}</div>
-    ${canUpdate(t) ? `<button data-act="update" data-id="${esc(t.id)}">${u ? 'Edit' : 'Update'}</button>` : ''}</li>`; }).join('')}</ul>` : '<p class="muted">No open tasks.</p>'}</section>`).join('') || '<p class="empty">No members yet. Add people in Data.</p>'}`;
+    ${canUpdate(t) ? `<button data-act="update" data-id="${esc(t.id)}">${u ? 'Edit' : 'Update'}</button>` : ''}</li>`; }).join('')}</ul>` : '<p class="muted">No open tasks.</p>'}</section>`).join('') || '<p class="empty">No members yet. Add people in Data.</p>'}</div>`;
 }
 
 export function kanbanView() {
   const list = chosen();
-  return `<div class="bar"><h2>Kanban</h2>${memberFilter()}${addTask()}</div>
-  <div class="board">${STATUSES.map(([key, label]) => { const cards = list.filter((t) => t.status === key).sort(byEnd); return `<section class="col ${key}" data-drop="${key}"><h3>${label}<span>${cards.length}</span></h3>${cards.map((t) => `<article draggable="${canUpdate(t)}" data-id="${esc(t.id)}"><button class="link" data-act="task" data-id="${esc(t.id)}">${esc(t.title)}</button>
-    <p class="owner">${avatar(store.get('members', t.memberId), true)}${esc(who(t.memberId))}${t.priority === 'high' ? pill('t-butter', 'High priority') : ''}</p>${meter(t.progress)}${linkList(t.links)}
-    <footer><small class="${isLate(t) ? 'late' : ''}">${isLate(t) ? 'Overdue since ' : 'Due '}${dm(t.end)}</small><select data-change="status" data-id="${esc(t.id)}" aria-label="Status of ${esc(t.title)}"${canUpdate(t) ? '' : ' disabled'}>${options(STATUSES, t.status)}</select></footer></article>`).join('') || `<p class="muted">${isManager() ? 'Drag a card here' : 'No tasks'}</p>`}</section>`; }).join('')}</div>`;
+  return `<div class="bar"><h2>Kanban</h2>${memberFilter()}</div>
+  <div class="board">${STATUSES.map(([key, label]) => { const cards = list.filter((t) => t.status === key).sort(byEnd); return `<section class="col ${key}" data-drop="${key}"><h3>${label}<b>${cards.length}</b></h3><div class="cards" data-keep="${key}">${cards.map((t) => { const can = canUpdate(t), wait = Object.keys(t.asks ?? {}).length; return `<article class="card" data-id="${esc(t.id)}" data-end="${esc(t.end)}"${can ? ' data-move' : ''}><button class="link" data-act="task" data-id="${esc(t.id)}">${esc(t.title)}</button>
+    <p class="owner">${avatar(store.get('members', t.memberId), true)}${esc(who(t.memberId))}${t.priority === 'high' ? pill('t-butter', 'High priority') : ''}</p>${meter(t.progress)}${linkList(t.links)}${wait ? `<p>${pill('t-lilac', 'Waiting for approval', 'clock')}</p>` : ''}
+    <footer><small class="${isLate(t) ? 'late' : ''}">${isLate(t) ? 'Overdue since ' : 'Due '}${dm(t.end)}</small><select data-change="status" data-id="${esc(t.id)}" aria-label="Status of ${esc(t.title)}"${can ? '' : ' disabled'}>${options(STATUSES, t.status)}</select></footer></article>`; }).join('')}<p class="muted">${isManager() ? 'Drag a card here' : 'No tasks'}</p></div></section>`; }).join('')}</div>`;
 }
-export const setStatus = (id, status) => { const t = store.get('tasks', id); if (t && t.status !== status) quick(() => store.save('tasks', applyStatus(t, status)), `Moved to ${nameOf(STATUSES, status)}`); };
-export function bindKanban(root) {
-  let id = null;
-  root.addEventListener('dragstart', (e) => { const c = e.target.closest?.('article'); if (!c) return; id = c.dataset.id; e.dataTransfer.effectAllowed = 'move'; e.dataTransfer.setData('text/plain', id); });
-  root.addEventListener('dragend', () => { id = null; root.querySelectorAll('.over').forEach((x) => x.classList.remove('over')); });
-  root.addEventListener('dragover', (e) => { const col = e.target.closest?.('[data-drop]'); if (!col || !id) return; e.preventDefault(); root.querySelectorAll('.over').forEach((x) => x !== col && x.classList.remove('over')); col.classList.add('over'); });
-  root.addEventListener('drop', (e) => { const col = e.target.closest?.('[data-drop]'); if (!col || !id) return; e.preventDefault(); setStatus(id, col.dataset.drop); id = null; });
-}
+export const setStatus = async (id, status) => { const t = store.get('tasks', id); if (t && t.status !== status) await quick(() => store.save('tasks', applyStatus(t, status)), `Moved to ${nameOf(STATUSES, status)}`); };
+export const bindKanban = (root, setBusy) => dragCards(root, { setBusy, onMove: setStatus });
 
 const dayWidth = () => (ui.zoom === 'day' ? 34 : 12);
+// Số ngày vừa khít bề ngang đang có (trừ lề và cột tên), để màn hình rộng không bị trống.
+const fitDays = () => Math.ceil((document.getElementById('view').clientWidth - 72 - (innerWidth >= 1680 ? 340 : innerWidth > 900 ? 260 : 132)) / dayWidth());
 export function ganttView() {
   const list = chosen().filter((t) => t.start && t.end), w = dayWidth(), now = today();
-  const head = `<div class="bar"><h2>Gantt</h2>${memberFilter()}<div class="seg" role="group" aria-label="Zoom level"><button data-act="zoom" data-n="day" aria-pressed="${ui.zoom === 'day'}">Day</button><button data-act="zoom" data-n="week" aria-pressed="${ui.zoom === 'week'}">Week</button></div>${addTask()}</div>`;
+  const head = `<div class="bar"><h2>Gantt</h2>${memberFilter()}<div class="seg" role="group" aria-label="Zoom level"><button data-act="zoom" data-n="day" aria-pressed="${ui.zoom === 'day'}">Day</button><button data-act="zoom" data-n="week" aria-pressed="${ui.zoom === 'week'}">Week</button></div></div>`;
   if (!list.length) return `${head}<p class="empty">No tasks to show yet.</p>`;
   const from = monday(list.reduce((m, t) => (t.start < m ? t.start : m), now)), last = list.reduce((m, t) => (t.end > m ? t.end : m), now);
-  const total = Math.min(800, Math.max(diffDays(from, last) + 8, ui.zoom === 'day' ? 28 : 84)); ui.start = from;
+  const total = Math.min(800, Math.max(diffDays(from, last) + 8, fitDays(), 28)); ui.start = from;
   const days = Array.from({ length: total }, (_, i) => addDays(from, i));
   const months = []; for (const d of days) { const k = d.slice(0, 7); if (months.at(-1)?.k === k) months.at(-1).n++; else months.push({ k, n: 1 }); }
   const groups = people().map(([id, name]) => ({ id, name, list: list.filter((t) => (store.get('members', t.memberId) ? t.memberId : '') === id).sort((a, b) => (a.start < b.start ? -1 : 1)) })).filter((g) => g.list.length);
@@ -123,10 +191,10 @@ export function bindGantt(root, setBusy) {
       bar.removeEventListener('pointermove', move); bar.removeEventListener('pointerup', end); bar.removeEventListener('pointercancel', end); setBusy(false);
       if (ev.type === 'pointercancel') { store.dispatchEvent(new Event('change')); return; }
       if (!n) { if (Math.abs(ev.clientX - x0) < 4) editTask(t.id); return; }
-      quick(() => store.save('tasks', { ...t, start: resize ? t.start : addDays(t.start, n), end: addDays(t.end, n) }), 'Schedule updated');
+      quick(() => store.save('tasks', settle(t, { memberId: t.memberId, start: resize ? t.start : addDays(t.start, n), end: addDays(t.end, n) })), 'Schedule updated');
     };
     bar.addEventListener('pointermove', move); bar.addEventListener('pointerup', end); bar.addEventListener('pointercancel', end);
   });
   box.addEventListener('click', (e) => { const bar = e.target.closest('.gbar'); if (bar && (e.pointerType !== 'mouse' || !isManager())) editTask(bar.dataset.id); });
 }
-export const scrollToToday = (root) => { const b = root.querySelector('#gantt'); if (b && ui.start) b.scrollLeft = Math.max(0, (diffDays(ui.start, today()) - 4) * dayWidth()); };
+export const scrollToToday = (root) => { const b = root.querySelector('#gantt'); if (b && ui.start) b.scrollLeft = Math.max(0, (diffDays(ui.start, today()) - Math.max(3, Math.floor(fitDays() * .3))) * dayWidth()); };

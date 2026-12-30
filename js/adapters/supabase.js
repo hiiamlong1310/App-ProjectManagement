@@ -34,6 +34,10 @@ export class SupabaseAdapter {
     this.#keep({ coll, id, data: structuredClone(data), version, deleted: false });
     return version;
   }
+  async decide(id, kind, ok, at) {
+    const { error, status } = await this.client.rpc('decide_request', { p_id: id, p_kind: kind, p_ok: ok, p_at: at });
+    if (error) throw new Error(explain({ ...error, status }));
+  }
   async remove(coll, id, tag) {
     const version = await this.#call('remove_record', coll, id, tag);
     if (version) this.#keep({ coll, id, data: {}, version, deleted: true }); else this.#rows.delete(`${coll}/${id}`);

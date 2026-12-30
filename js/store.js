@@ -52,6 +52,13 @@ export class Store extends EventTarget {
     this.#data[coll].delete(id);
     this.dispatchEvent(new Event('change'));
   }
+  // Trả lời yêu cầu chờ duyệt: máy chủ tự sửa công việc, app chỉ tải lại phần vừa đổi.
+  async decide(id, kind, ok, at) {
+    this.#writes++;
+    try { await this.adapter.decide(id, kind, ok, at); } finally { this.#writes++; }
+    await this.#busy?.catch(() => {});
+    await this.refresh();
+  }
   get project() { return { id: 'project', name: 'New project', ...this.get('settings', 'project') }; }
   export() { return Object.fromEntries(COLLECTIONS.map((c) => [c, this.all(c)])); }
 }

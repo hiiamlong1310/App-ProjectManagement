@@ -3,7 +3,8 @@ import { store } from '../store.js';
 import { parseShareLink } from '../link.js';
 import { folderSupported } from '../adapters/folder.js';
 import { form, options, people, tagFor, avatar, pill, message, toast } from '../ui.js';
-import { access, isAdmin, isManager, ROLES } from '../access.js';
+import { access, isAdmin, isManager, oldDatabase, ROLES } from '../access.js';
+import { OLD_DB } from './tasks.js';
 import { nameOf } from '../model.js';
 import * as auth from '../auth.js';
 
@@ -19,18 +20,25 @@ const sorted = (coll) => store.all(coll).sort((a, b) => a.name.localeCompare(b.n
 export function teamView() {
   const p = store.project, me = store.get('members', access.memberId), edit = isManager();
   const chip = (act, x, html) => `<li>${edit ? `<button data-act="${act}" data-id="${esc(x.id)}">${html}</button>` : `<span>${html}</span>`}</li>`;
-  return `<div class="bar"><h2>Settings</h2></div>
+  return `<div class="bar"><h2>Settings</h2></div>${oldDatabase() ? OLD_DB : ''}
   <section class="panel me">${avatar(me)}<div><h3>${esc(me?.name ?? access.email)}</h3><p>${esc(access.email)} ${pill(TONE[access.role], nameOf(ROLES, access.role))}</p></div><p class="acts"><button data-act="password">Change password</button><button data-act="signout">Sign out</button></p></section>
-  ${isAdmin() ? `<section class="panel"><div class="bar"><h3>Accounts</h3><button class="primary" data-act="account">Add account</button></div>
+  ${isAdmin() ? `<section class="panel accounts"><div class="bar"><h3>Accounts</h3><button class="primary" data-act="account">Add account</button></div>
     <p class="muted">Anyone can create an account from the sign-in screen. ${access.autoApprove ? 'New people get in right away as Member.' : 'New people see nothing until you approve them.'} You can also add someone yourself, and they get a code by email.</p>
     <label class="check"><input type="checkbox" id="auto-approve" data-change="auto-approve"${access.autoApprove ? ' checked' : ''}> Let new people in without approval</label>
     ${access.autoApprove ? '<p class="warn">Anyone on the internet who finds this page can register and read all project data.</p>' : ''}
     ${ui.note ? `<p class="err" role="alert">${esc(ui.note)}</p>` : ''}
-    <div class="scroll"><table><thead><tr><th>Name</th><th>Email</th><th>Access level</th><th>Status</th><th aria-label="Actions"></th></tr></thead><tbody>${ui.accounts.map((a) => `<tr><td><button class="link" data-act="account" data-id="${esc(a.email)}">${esc(store.get('members', a.member_id)?.name ?? a.name ?? a.email)}</button></td><td>${esc(a.email)}</td><td>${pill(TONE[a.role], nameOf(ROLES, a.role))}</td><td class="nw">${a.pending ? pill('t-peach', 'Waiting', 'clock') : a.active ? (a.joined ? pill('t-mint', 'Active', 'check') : pill('t-butter', 'Invited', 'clock')) : pill('t-slate', 'Turned off')}</td><td class="nw">${a.pending ? `<button class="primary" data-act="approve" data-id="${esc(a.email)}">Approve</button>` : a.active ? `<button data-act="send-code" data-id="${esc(a.email)}">Send code</button>` : ''}</td></tr>`).join('')}</tbody></table></div>
-    <details><summary>What can each access level do?</summary><ul class="levels"><li>${pill(TONE.admin, 'Admin')} Everything, including adding accounts and changing access levels.</li><li>${pill(TONE.supervisor, 'Supervisor')} Tasks, schedule, members and project details.</li><li>${pill(TONE.member, 'Member')} Sees everything. Updates their own tasks and daily reports. Cannot delete.</li></ul></details></section>` : ''}
+    <div class="scroll"><table><thead><tr><th>Name</th><th>Email</th><th>Access level</th><th>Status</th><th aria-label="Actions"></th></tr></thead><tbody>${ui.accounts.map((a) => `<tr><td><button class="link" data-act="account" data-id="${esc(a.email)}">${esc(store.get('members', a.member_id)?.name ?? a.name ?? a.email)}</button></td><td>${esc(a.email)}</td><td>${a.pending || a.email === access.email ? pill(TONE[a.role], nameOf(ROLES, a.role)) : `<div class="seg" role="group" aria-label="Access level of ${esc(a.name ?? a.email)}">${LEVELS.map(([k, l]) => `<button class="${TONE[k]}" data-act="level" data-id="${esc(a.email)}" data-n="${k}" aria-pressed="${a.role === k}">${l}</button>`).join('')}</div>`}</td><td class="nw">${a.pending ? pill('t-peach', 'Waiting', 'clock') : a.active ? (a.joined ? pill('t-mint', 'Active', 'check') : pill('t-butter', 'Invited', 'clock')) : pill('t-slate', 'Turned off')}</td><td class="nw">${a.pending ? `<button class="primary" data-act="approve" data-id="${esc(a.email)}">Approve</button>` : a.active ? `<button data-act="send-code" data-id="${esc(a.email)}">Send code</button>` : ''}</td></tr>`).join('')}</tbody></table></div>
+    <details><summary>What can each access level do?</summary><ul class="levels"><li>${pill(TONE.admin, 'Admin')} Everything, including adding accounts and changing access levels.</li><li>${pill(TONE.supervisor, 'Supervisor')} Tasks, schedule, members and project details. Approves requests from members.</li><li>${pill(TONE.member, 'Member')} Sees everything. Creates tasks, updates their own tasks and daily reports. New dates and deleting need approval from a Supervisor or Admin. Giving a task to someone else needs approval from that person, a Supervisor or an Admin.</li></ul></details></section>` : ''}
   <section class="panel me project"><div><h3>Project</h3><p>${esc(p.name)}</p></div>${edit ? '<p class="acts"><button data-act="project">Rename project</button></p>' : ''}</section>
   <section class="panel"><h3>Members</h3>${edit ? '<p class="muted">People you can assign tasks to. Everyone with an account is here already. Add someone here if they do not need to sign in.</p>' : ''}<ul class="chips">${sorted('members').map((m) => chip('member', m, `${avatar(m, true)}${esc(m.name)}<small>${esc(m.role)}</small>`)).join('')}</ul>${edit ? '<button data-act="member">Add member</button>' : ''}</section>
   ${edit ? '<section class="panel"><h3>Backup</h3><p>Save all project data as one JSON file. The free database plan has no automatic backup, so do this regularly.</p><button data-act="export">Download backup</button></section>' : ''}`;
+}
+const LEVELS = [...ROLES].reverse();
+// Đổi quyền ngay trong bảng. Có hiệu lực ngay ở máy chủ; máy của người đó tự cập nhật trong vòng 5 phút.
+export async function setLevel(email, role) {
+  const a = ui.accounts.find((x) => x.email === email), m = store.get('members', a?.member_id); if (!a || a.role === role) return;
+  ui.note = ''; const name = m?.name ?? a.name ?? email;
+  try { await auth.saveAccount({ email, name, title: m?.role ?? '', role, active: a.active }); await changed(); toast(`${name} is now ${nameOf(ROLES, role)}`); } catch (e) { ui.note = message(e); store.dispatchEvent(new Event('change')); }
 }
 export const waiting = () => ui.accounts.filter((a) => a.pending).length;
 const changed = async () => { await loadAccounts(); await store.refresh(); store.dispatchEvent(new Event('change')); };

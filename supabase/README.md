@@ -11,7 +11,7 @@ Làm một lần, theo đúng thứ tự. Cần: tài khoản Supabase và tài 
 1. Mở **SQL Editor > New query**, dán toàn bộ `schema.sql`, bấm **Run**. Kết quả phải là "Success".
 2. Tạo query mới, dán `first-admin.sql`, thay email và tên của bạn, bấm **Run**. Bạn là admin đầu tiên.
 
-Khi có bản `schema.sql` mới, chỉ cần dán và chạy lại, dữ liệu đã nhập được giữ nguyên.
+Khi có bản `schema.sql` mới, chỉ cần dán và chạy lại, dữ liệu đã nhập được giữ nguyên. App nhắc admin bằng dòng "The database needs an update" khi cần chạy lại.
 
 ## 3. Gửi email bằng Gmail
 Không dùng mật khẩu Gmail thường. Google yêu cầu một mật khẩu ứng dụng riêng:
@@ -89,10 +89,18 @@ Admin cũng có thể tự thêm người bằng **Add account**. Người đó 
 | | Admin | Supervisor | Member |
 |---|---|---|---|
 | Duyệt, thêm, khóa, đổi quyền tài khoản | ✔ | | |
-| Tạo, xóa việc; đổi ngày, người phụ trách | ✔ | ✔ | |
+| Tạo việc mới | ✔ | ✔ | ✔ |
+| Sửa tên việc, mức ưu tiên, trạng thái, ghi chú, link | tất cả | tất cả | việc của mình |
+| Đổi ngày bắt đầu, Due date (CP); xóa việc | ✔ | ✔ | gửi yêu cầu, Admin hoặc Supervisor duyệt |
+| Giao việc cho người khác | ✔ | ✔ | gửi yêu cầu, người được giao, Supervisor hoặc Admin đồng ý |
+| Duyệt yêu cầu | ✔ | ✔ | chỉ việc được giao cho mình |
 | Tên dự án, danh sách thành viên | ✔ | ✔ | |
 | Cập nhật tiến độ và báo cáo ngày | tất cả | tất cả | việc của mình |
 | Xem | tất cả | tất cả | tất cả |
+
+Đổi quyền: **Settings > Accounts**, bấm Member, Supervisor hoặc Admin ngay trên dòng của người đó. Admin không tự hạ quyền mình được.
+
+Yêu cầu chờ duyệt hiện ở đầu màn hình **Today**, kèm số trên menu. App không gửi email khi có yêu cầu mới.
 
 Quyền được chặn trong cơ sở dữ liệu (`schema.sql`). `js/access.js` chỉ ẩn nút trên màn hình. Đổi quy tắc thì sửa cả hai.
 

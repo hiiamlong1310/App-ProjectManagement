@@ -1,4 +1,4 @@
-import { esc, num, clamp, splitLinks, safeLink, linkName } from './util.js';
+import { esc, num, clamp, splitLinks, safeLink, linkName, dmy } from './util.js';
 import { store } from './store.js';
 import { icon } from './icons.js';
 
@@ -24,10 +24,20 @@ export const linkList = (links) => { const ok = (Array.isArray(links) ? links : 
 export const linkFields = (links, disabled = false) => [...(linkList(links) ? [{ type: 'html', html: linkList(links) }] : []), ...(disabled ? [] : [{ name: 'links', label: 'Links to files or reports (one per line)', type: 'area', rows: 2, value: (links ?? []).join('\n') }])];
 export const linkProblem = (text) => (splitLinks(text).every(safeLink) ? '' : 'Each link must start with https:// or http://');
 
+// Nút chọn sẵn thay cho danh sách thả xuống: mọi lựa chọn hiện ra, bấm một lần là xong. options: [giá trị, nhãn, chữ nhỏ, hình].
+const choice = (name, value, on, label, sub = '', art = '') => `<label class="opt"><input type="radio" name="${name}" value="${esc(value)}"${on ? ' checked' : ''}><span>${art}${esc(label)}${sub ? `<small>${esc(sub)}</small>` : ''}</span></label>`;
+function pick(f) {
+  const cur = String(f.value ?? ''), hint = f.hint ? `<p class="tip"${f.hintOff ? ' hidden' : ''} id="h-${f.name}">${esc(f.hint)}</p>` : '';
+  const now = f.options.find(([v]) => v === cur);
+  const body = f.disabled ? `<span class="fixed">${now?.[3] ?? ''}${esc(f.type === 'day' ? dmy(cur) : now?.[1] ?? 'Unassigned')}</span><input type="hidden" name="${f.name}" value="${esc(cur)}">`
+    : f.options.map(([v, l, sub, art]) => choice(f.type === 'day' ? `${f.name}-q` : f.name, v, v === cur, l, sub, art)).join('') + (f.type === 'day' ? `<input type="date" id="f-${f.name}" name="${f.name}" value="${esc(cur)}" aria-label="${esc(f.label)}: other date" required>` : '');
+  return `<div class="pick" role="${f.type === 'day' || f.disabled ? 'group' : 'radiogroup'}" aria-labelledby="l-${f.name}"><span class="lab" id="l-${f.name}">${esc(f.label)}</span><div class="opts">${body}${hint}</div></div>`;
+}
 function field(f) {
+  if (f.type === 'chips' || f.type === 'day') return pick(f);
   const a = `id="f-${f.name}" name="${f.name}"${f.required ? ' required' : ''}${f.disabled ? ' disabled' : ''}${f.auto ? ` autocomplete="${f.auto}"` : ''}`;
   if (f.type === 'html') return f.html;
-  if (f.type === 'check') return `<label class="check"><input type="checkbox" ${a}${f.value ? ' checked' : ''}> ${esc(f.label)}</label>`;
+  if (f.type === 'check') return `<label class="check${f.half ? ' half' : ''}"><input type="checkbox" ${a}${f.value ? ' checked' : ''}> ${esc(f.label)}</label>`;
   let input;
   if (f.type === 'select') input = `<select ${a}>${options(f.options, f.value)}</select>`;
   else if (f.type === 'area') input = `<textarea ${a} rows="${f.rows ?? 3}" maxlength="2000">${esc(f.value)}</textarea>`;
@@ -37,10 +47,11 @@ function field(f) {
 }
 export function closeDialog() { $('dlg').close(); }
 // onSave và onDelete ném lỗi thì form vẫn mở, người dùng không mất nội dung đã nhập.
-export function form({ title, fields, onSave, onDelete, saveLabel = 'Save', done = 'Saved', check }) {
+export function form({ title, fields, onSave, onDelete, saveLabel = 'Save', done = 'Saved', check, wide, del = ['Delete', 'Click again to delete', 'Deleted'] }) {
   const dlg = $('dlg');
+  dlg.className = wide ? 'wide' : '';
   dlg.innerHTML = `<form novalidate><h2>${esc(title)}</h2><div class="fields">${fields.map(field).join('')}</div><p class="err" role="alert"></p>
-    <footer>${onDelete ? '<button type="button" class="danger" data-del>Delete</button>' : ''}<button type="button" data-close>${onSave ? 'Cancel' : 'Close'}</button>${onSave ? `<button class="primary">${esc(saveLabel)}</button>` : ''}</footer></form>`;
+    <footer>${onDelete ? `<button type="button" class="danger" data-del>${esc(del[0])}</button>` : ''}<button type="button" data-close>${onSave ? 'Cancel' : 'Close'}</button>${onSave ? `<button class="primary">${esc(saveLabel)}</button>` : ''}</footer></form>`;
   const f = dlg.querySelector('form'), err = f.querySelector('.err');
   const run = async (fn, done) => {
     err.textContent = ''; const btns = [...f.querySelectorAll('footer button')]; btns.forEach((b) => { b.disabled = true; });
@@ -49,18 +60,21 @@ export function form({ title, fields, onSave, onDelete, saveLabel = 'Save', done
     } finally { btns.forEach((b) => { b.disabled = false; }); }
   };
   f.addEventListener('input', (e) => { e.target.removeAttribute('aria-invalid'); if (e.target.type === 'range') e.target.nextElementSibling.textContent = `${e.target.value}%`; });
+  // Bấm ngày có sẵn thì điền vào ô ngày; tự chọn ngày thì nút trùng ngày sáng lên.
+  f.addEventListener('change', (e) => { const n = e.target.name; if (n?.endsWith('-q')) { const d = f.elements[n.slice(0, -2)]; d.value = e.target.value; d.dispatchEvent(new Event('change', { bubbles: true })); } else if (e.target.type === 'date') f.querySelectorAll(`[name="${n}-q"]`).forEach((r) => { r.checked = r.value === e.target.value; }); });
   f.querySelector('[data-close]').onclick = () => dlg.close();
   f.onsubmit = (e) => {
     e.preventDefault(); if (!onSave) return;
     const bad = [...f.elements].find((x) => x.willValidate && (!x.checkValidity() || (x.required && !x.value.trim())));
-    if (bad) { err.textContent = `Check the field “${bad.closest('label')?.querySelector('span')?.textContent ?? ''}”.`; bad.setAttribute('aria-invalid', 'true'); bad.focus(); return; }
+    if (bad) { err.textContent = `Check the field “${(bad.closest('.pick')?.querySelector('.lab') ?? bad.closest('label')?.querySelector('span'))?.textContent ?? ''}”.`; bad.setAttribute('aria-invalid', 'true'); bad.focus(); return; }
     const v = Object.fromEntries(fields.filter((x) => x.type !== 'html').map((x) => [x.name, x.type === 'check' ? f.elements[x.name].checked : x.type === 'password' ? f.elements[x.name].value : f.elements[x.name].value.trim()]));
     const problem = check?.(v); if (problem) { err.textContent = problem; return; }
-    run((force) => onSave(v, force), done);
+    run((force) => onSave(v, force), typeof done === 'function' ? done(v) : done);
   };
-  const del = f.querySelector('[data-del]');
-  if (del) del.onclick = () => { if (del.dataset.sure) run(() => onDelete(), 'Deleted'); else { del.dataset.sure = 1; del.textContent = 'Click again to delete'; } };
+  const bin = f.querySelector('[data-del]');
+  if (bin) bin.onclick = () => { if (bin.dataset.sure) run(() => onDelete(), del[2]); else { bin.dataset.sure = 1; bin.textContent = del[1]; } };
   if (!dlg.open) dlg.showModal();
+  return f;
 }
 function conflict(f, run, fn) {
   const box = f.querySelector('.err');

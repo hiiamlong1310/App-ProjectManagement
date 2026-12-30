@@ -38,7 +38,7 @@ test('schema: quyền Admin, Supervisor, Member', { skip: !PGlite && 'chưa cài
   const join = async (who, email) => { await register(who, email); await confirm(who); };
   await join('admin', 'admin@x.com');
   const [{ a }] = await as('admin', 'select public.my_account() a');
-  assert.equal(a.role, 'admin'); assert.equal(a.email, 'admin@x.com');
+  assert.equal(a.role, 'admin'); assert.equal(a.email, 'admin@x.com'); assert.equal(a.schema, 2);
 
   await as('admin', `select public.save_account('sup@x.com','Binh','Production','supervisor',true)`);
   await as('admin', `select public.save_account('mem@x.com','Chi','Quality','member',true)`);
@@ -47,11 +47,41 @@ test('schema: quyền Admin, Supervisor, Member', { skip: !PGlite && 'chưa cài
   const task = { id: 't1', title: 'A', memberId: mem, start: '2026-01-01', end: '2026-01-05', status: 'todo', progress: 0 };
   let v = await save('sup', 'tasks', task); await save('sup', 'tasks', { ...task, id: 't2', memberId: sup });
 
-  await t.test('member: chỉ sửa tiến độ việc của mình', async () => {
+  await t.test('member: tự sửa tên, ưu tiên, tiến độ việc của mình; ngày và người phụ trách thì không', async () => {
     v = await save('mem', 'tasks', { ...task, progress: 50, status: 'doing', links: ['https://a.b/c'] }, v);
-    await denied(save('mem', 'tasks', { ...task, title: 'B' }, v)); await denied(save('mem', 'tasks', { ...task, end: '2027-01-01' }, v)); await denied(save('mem', 'tasks', { ...task, memberId: sup }, v, true));
-    await denied(save('mem', 'tasks', { ...task, id: 't2', memberId: sup, progress: 9 }, null, true)); await denied(save('mem', 'tasks', { ...task, id: 'new' }));
+    v = await save('mem', 'tasks', { ...task, title: 'B', priority: 'high', note: 'n' }, v);
+    for (const x of [{ title: ' ' }, { title: 'x'.repeat(201) }, { priority: 'boss' }, { start: '2025-12-01' }, { answer: { ok: true } }]) await denied(save('mem', 'tasks', { ...task, ...x }, v));
+    await denied(save('mem', 'tasks', { ...task, end: '2027-01-01' }, v)); await denied(save('mem', 'tasks', { ...task, memberId: sup }, v, true));
+    await denied(save('mem', 'tasks', { ...task, id: 't2', memberId: sup, progress: 9 }, null, true));
     const [r] = await as('mem', `select data from public.records where id = 't1'`); assert.equal(r.data.updatedBy, mem);
+  });
+  const get = async (id) => (await as('admin', 'select data, version::int, deleted from public.records where id = $1', [id]))[0];
+  const decide = (who, id, kind, ok, at) => as(who, 'select public.decide_request($1,$2,$3,$4) v', [id, kind, ok, at]);
+  await t.test('member: tạo việc mới đứng tên mình', async () => {
+    const n = { ...task, id: 'n1', title: 'New' };
+    await save('mem', 'tasks', n); assert.equal((await get('n1')).data.memberId, mem);
+    for (const [i, x] of [{ memberId: sup }, { memberId: '' }, { title: '' }, { end: '2025-01-01' }, { end: 'soon' }, { status: 'x' }, { answer: {} }, { asks: [] }].entries()) await denied(save('mem', 'tasks', { ...n, id: `bad${i}`, ...x }));
+    await save('sup', 'tasks', { ...task, id: 'gone' }); await as('sup', `select public.remove_record('tasks','gone',null,true)`); await denied(save('mem', 'tasks', { ...n, id: 'gone' })); // không ghi đè bản đã xóa
+  });
+  await t.test('xin duyệt: đổi ngày, xóa, giao cho người khác', async () => {
+    const ask = async (id, kind, x, at = 'a1') => { const c = await get(id); return save('mem', 'tasks', { ...c.data, asks: { ...c.data.asks, [kind]: { by: mem, at, ...x } } }, c.version); };
+    // yêu cầu giả hoặc sai dạng
+    for (const [k, x] of [['dates', { by: sup, start: '2026-01-01', end: '2026-01-09' }], ['dates', { start: '2026-01-09', end: '2026-01-01' }], ['dates', {}], ['assign', { to: 'nobody' }], ['assign', { to: mem }], ['assign', {}], ['other', {}]]) await denied(ask('n1', k, x));
+    const old = await get('n1'); await denied(save('mem', 'tasks', { ...old.data, end: '2026-01-09', asks: { dates: { by: mem, at: 'a', start: '2026-01-01', end: '2026-01-09' } } }, old.version)); // gửi yêu cầu nhưng tự đổi luôn
+    // đổi ngày
+    await ask('n1', 'dates', { start: '2026-01-02', end: '2026-01-09' }); assert.equal((await get('n1')).data.end, '2026-01-05');
+    await denied(decide('mem', 'n1', 'dates', true, 'a1')); await assert.rejects(decide('sup', 'n1', 'dates', true, 'older'), /changed, answered or withdrawn/); await denied(decide(null, 'n1', 'dates', true, 'a1'));
+    await decide('sup', 'n1', 'dates', true, 'a1'); let r = await get('n1'); assert.deepEqual([r.data.start, r.data.end, r.data.asks, r.data.answer.ok, r.data.answer.to], ['2026-01-02', '2026-01-09', {}, true, mem]);
+    await assert.rejects(decide('sup', 'n1', 'dates', true, 'a1'), /answered/);
+    await ask('n1', 'dates', { start: '2026-01-02', end: '2026-02-09' }, 'a2'); await decide('admin', 'n1', 'dates', false, 'a2'); r = await get('n1'); assert.deepEqual([r.data.end, r.data.answer.ok], ['2026-01-09', false]);
+    // giao cho người khác: chính người đó nhận, member khác thì không
+    await ask('t1', 'assign', { to: sup }); await denied(decide('mem', 't1', 'assign', true, 'a1')); assert.equal((await get('t1')).data.memberId, mem);
+    r = await get('t1'); await save('mem', 'tasks', { ...r.data, asks: {} }, r.version); assert.deepEqual((await get('t1')).data.asks, {}); // tự rút
+    await as('admin', `select public.save_account('sup@x.com','Binh','Production','member',true)`); await ask('n1', 'assign', { to: sup }, 'a3'); await decide('sup', 'n1', 'assign', true, 'a3'); assert.equal((await get('n1')).data.memberId, sup); // lúc này sup chỉ là member
+    await denied(ask('n1', 'remove', {})); await denied(decide('sup', 't1', 'dates', true, 'a1'), /answered|access level/); await as('admin', `select public.save_account('sup@x.com','Binh','Production','supervisor',true)`);
+    // xóa
+    await save('mem', 'tasks', { ...task, id: 'n2' }); await ask('n2', 'remove', {}); assert.equal((await get('n2')).deleted, false); await decide('sup', 'n2', 'remove', true, 'a1'); assert.equal((await get('n2')).deleted, true);
+    v = (await get('t1')).version;
   });
   await t.test('member: chỉ báo cáo ngày của mình', async () => {
     const u = { id: 'u1', taskId: 't1', memberId: mem, done: 'x' };

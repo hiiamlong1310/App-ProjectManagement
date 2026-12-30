@@ -84,9 +84,42 @@ begin
   return v;
 end $$;
 
--- Các phần member được sửa trong công việc của mình. Tên việc, người phụ trách và ngày do supervisor quyết định.
+-- Các phần member được tự sửa trong công việc của mình. Ngày và người phụ trách thì phải xin duyệt (asks).
 create or replace function private.locked_part(p_task jsonb) returns jsonb
-language sql immutable set search_path = '' as $$ select p_task - array['progress', 'status', 'note', 'links', 'updatedAt', 'updatedBy'] $$;
+language sql immutable set search_path = '' as $$ select p_task - array['title', 'priority', 'progress', 'status', 'note', 'links', 'asks', 'updatedAt', 'updatedBy'] $$;
+create or replace function private.is_range(p jsonb) returns boolean
+language sql immutable set search_path = '' as $$
+  select coalesce(p ->> 'start' ~ '^\d{4}-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])$' and p ->> 'end' ~ '^\d{4}-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])$' and p ->> 'start' <= p ->> 'end', false)
+$$;
+create or replace function private.is_member(p_id text) returns boolean
+language sql stable security definer set search_path = '' as $$ select exists (select 1 from public.records where coll = 'members' and id = p_id and not deleted) $$;
+
+-- Yêu cầu chờ duyệt nằm trong công việc, ở asks: mỗi loại tối đa một yêu cầu.
+--   dates: đổi ngày; remove: xóa; assign: giao cho người khác. by là người xin.
+-- Member chỉ thêm được yêu cầu đứng tên mình, và rút được yêu cầu trong việc của mình.
+create or replace function private.asks_ok(p_new jsonb, p_old jsonb, p_me text) returns boolean
+language sql stable security definer set search_path = '' as $$
+  select jsonb_typeof(coalesce(p_new, '{}')) = 'object' and not exists (
+    select 1 from jsonb_each(case when jsonb_typeof(p_new) = 'object' then p_new else '{}' end) a
+    where a.value is distinct from p_old -> a.key and not coalesce(a.value ->> 'by' = p_me and case a.key
+      when 'dates' then private.is_range(a.value)
+      when 'remove' then true
+      when 'assign' then a.value ->> 'to' <> p_me and private.is_member(a.value ->> 'to')
+      else false end, false))
+$$;
+-- Member tạo việc mới (đứng tên mình) hoặc sửa việc của mình.
+create or replace function private.member_task_ok(p_new jsonb, p_id text, p_me text) returns boolean
+language plpgsql stable security definer set search_path = '' as $$
+declare cur public.records;
+begin
+  select * into cur from public.records where coll = 'tasks' and id = p_id;
+  if p_new ->> 'memberId' is distinct from p_me or length(btrim(coalesce(p_new ->> 'title', ''))) not between 1 and 200
+    or coalesce(p_new ->> 'priority', 'normal') not in ('high', 'normal', 'low') then return false; end if;
+  if cur.id is null then
+    return private.is_range(p_new) and coalesce(p_new ->> 'status' in ('todo', 'doing', 'blocked', 'done'), false) and not p_new ? 'answer' and private.asks_ok(p_new -> 'asks', null, p_me);
+  end if;
+  return not cur.deleted and private.locked_part(cur.data) = private.locked_part(p_new) and private.asks_ok(p_new -> 'asks', cur.data -> 'asks', p_me);
+end $$;
 
 create or replace function public.save_record(p_coll text, p_id text, p_data jsonb, p_version bigint default null, p_force boolean default false)
 returns bigint language plpgsql security definer set search_path = '' as $$
@@ -106,8 +139,7 @@ begin
   if me.role = 'member' then
     select data into old from public.records where coll = p_coll and id = p_id and not deleted;
     ok := case p_coll
-      -- Công việc của mình, và chỉ các phần được phép.
-      when 'tasks' then coalesce(old ->> 'memberId' = me.member_id and private.locked_part(old) = private.locked_part(p_data), false)
+      when 'tasks' then private.member_task_ok(p_data, p_id, me.member_id)
       -- Báo cáo ngày của mình, cho công việc của mình.
       when 'updates' then coalesce(p_data ->> 'memberId' = me.member_id, false)
         and (old is null or coalesce(old ->> 'memberId' = me.member_id, false))
@@ -131,6 +163,37 @@ begin
     raise exception 'This person has a sign-in account. An admin must remove the account first.' using errcode = '22023';
   end if;
   return private.write_record(p_coll, p_id, cur.data, p_version, p_force, true, me.member_id);
+end $$;
+
+-- Trả lời một yêu cầu chờ duyệt. Admin và Supervisor duyệt được mọi loại; người được giao tự nhận hoặc từ chối việc giao cho mình.
+-- p_at: thời điểm gửi của yêu cầu mà người duyệt đang nhìn thấy, để không duyệt nhầm một yêu cầu vừa bị thay.
+create or replace function public.decide_request(p_id text, p_kind text, p_ok boolean, p_at text)
+returns bigint language plpgsql security definer set search_path = '' as $$
+declare me public.accounts; cur public.records; ask jsonb; d jsonb;
+begin
+  perform pg_advisory_xact_lock(7270001);
+  me := private.me();
+  if me.role is null then raise exception 'Your account has no access.' using errcode = '42501'; end if;
+  select * into cur from public.records where coll = 'tasks' and id = p_id and not deleted;
+  ask := cur.data -> 'asks' -> p_kind;
+  if ask is null or ask ->> 'at' is distinct from p_at then
+    raise exception 'This request was changed, answered or withdrawn. The latest version has been loaded.' using errcode = '22023';
+  end if;
+  if me.role = 'member' and not coalesce(p_kind = 'assign' and ask ->> 'to' = me.member_id, false) then
+    raise exception 'Your access level does not allow approving this.' using errcode = '42501';
+  end if;
+  if p_ok and p_kind = 'remove' then return private.write_record('tasks', p_id, cur.data, cur.version, false, true, me.member_id); end if;
+  d := cur.data || jsonb_build_object('asks', (cur.data -> 'asks') - p_kind, 'updatedBy', me.member_id,
+    'updatedAt', to_char(now() at time zone 'utc', 'YYYY-MM-DD"T"HH24:MI:SS"Z"'),
+    'answer', jsonb_build_object('kind', p_kind, 'ok', coalesce(p_ok, false), 'by', me.member_id, 'to', ask ->> 'by', 'at', to_char(now() at time zone 'utc', 'YYYY-MM-DD"T"HH24:MI:SS"Z"')));
+  if p_ok and p_kind = 'dates' then
+    if not private.is_range(ask) then raise exception 'The requested dates are not valid.' using errcode = '22023'; end if;
+    d := d || jsonb_build_object('start', ask ->> 'start', 'end', ask ->> 'end');
+  elsif p_ok and p_kind = 'assign' then
+    if not private.is_member(ask ->> 'to') then raise exception 'This person is no longer in the project.' using errcode = '22023'; end if;
+    d := d || jsonb_build_object('memberId', ask ->> 'to');
+  end if;
+  return private.write_record('tasks', p_id, d, cur.version, false, false, me.member_id);
 end $$;
 
 -- ---------- Tài khoản ----------
@@ -195,10 +258,11 @@ begin
   update private.options set auto_approve = coalesce(p_on, false) where one;
 end $$;
 
+-- schema: số phiên bản của file này, để app nhắc admin khi quên chạy bản mới.
 -- Người chưa được duyệt hoặc bị khóa chỉ biết trạng thái của mình, không nhận thêm gì.
 create or replace function public.my_account() returns jsonb
 language sql stable security definer set search_path = '' as $$
-  select case when a.active then jsonb_build_object('email', a.email, 'role', a.role, 'memberId', a.member_id)
+  select case when a.active then jsonb_build_object('email', a.email, 'role', a.role, 'memberId', a.member_id, 'schema', 2)
       || case when a.role = 'admin' then jsonb_build_object('autoApprove', (select o.auto_approve from private.options o)) else '{}' end
     else jsonb_build_object('blocked', case when a.pending then 'pending' else 'off' end) end
   from private.my_row() a where a.email is not null
@@ -234,9 +298,9 @@ revoke all on schema private from public, anon;
 revoke all on private.options from public, anon, authenticated;
 grant usage on schema private to authenticated;
 grant execute on function private.my_role() to authenticated;
-revoke all on function public.save_record(text, text, jsonb, bigint, boolean), public.remove_record(text, text, bigint, boolean),
+revoke all on function public.save_record(text, text, jsonb, bigint, boolean), public.remove_record(text, text, bigint, boolean), public.decide_request(text, text, boolean, text),
   public.save_account(text, text, text, text, boolean, text), public.remove_account(text), public.list_accounts(), public.set_auto_approve(boolean), public.my_account() from public, anon;
-grant execute on function public.save_record(text, text, jsonb, bigint, boolean), public.remove_record(text, text, bigint, boolean),
+grant execute on function public.save_record(text, text, jsonb, bigint, boolean), public.remove_record(text, text, bigint, boolean), public.decide_request(text, text, boolean, text),
   public.save_account(text, text, text, text, boolean, text), public.remove_account(text), public.list_accounts(), public.set_auto_approve(boolean), public.my_account() to authenticated;
 
 notify pgrst, 'reload schema';

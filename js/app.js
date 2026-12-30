@@ -7,12 +7,13 @@ import { FolderAdapter, folderSupported, pickFolder, rememberFolder, recallFolde
 import { GraphAdapter, signIn } from './adapters/graph.js';
 import { SupabaseAdapter } from './adapters/supabase.js';
 import { toast, message, quick } from './ui.js';
-import { access } from './access.js';
+import { access, canCreate } from './access.js';
 import * as auth from './auth.js';
 import { gate } from './views/login.js';
 import { icon } from './icons.js';
 import * as T from './views/tasks.js';
 import * as D from './views/data.js';
+import { remember } from './views/drag.js';
 
 // Có cấu hình Supabase thì bắt buộc đăng nhập. Bản offline mở từ ổ đĩa không có mạng nên không dùng.
 const team = !!cfg.supabase?.url && location.protocol !== 'file:';
@@ -20,7 +21,9 @@ document.body.classList.toggle('locked', team);
 const view = document.getElementById('view'), nav = document.getElementById('nav'), conn = document.getElementById('conn'), dlg = document.getElementById('dlg');
 const VIEWS = { today: ['Today', T.todayView], kanban: ['Kanban', T.kanbanView, T.bindKanban], gantt: ['Gantt', T.ganttView, T.bindGantt], data: team ? ['Settings', D.teamView] : ['Data', () => D.dataView(cfg)] };
 const NAV_TONE = { today: 'butter', kanban: 'blue', gantt: 'lilac' };
-nav.innerHTML = Object.entries(NAV_TONE).map(([k, tone]) => `<a href="#${k}"><span class="tile t-${tone}">${icon(k)}</span>${VIEWS[k][0]}</a>`).join('');
+nav.innerHTML = Object.entries(NAV_TONE).map(([k, tone]) => `<a href="#${k}"><span class="tile t-${tone}">${icon(k)}</span>${VIEWS[k][0]}</a>`).join('') + '<i class="glider" hidden></i>';
+const glider = nav.querySelector('.glider'), todayLink = nav.querySelector('a'), create = document.getElementById('new');
+create.querySelector('span').innerHTML = icon('plus'); create.onclick = () => T.newTask();
 conn.querySelector('.tile').innerHTML = icon(team ? 'users' : 'data'); conn.querySelector('b').textContent = VIEWS.data[0];
 const mark = (a, on) => { if (on) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current'); };
 let busy = false, pending = false, shown = null;
@@ -33,17 +36,36 @@ function render() {
   pending = false;
   const key = current(), [, draw, bind] = VIEWS[key], same = key === shown;
   const focus = same && view.contains(document.activeElement) ? document.activeElement.id : '';
-  const inner = ['#gantt', '.board', '.scroll'].map((s) => [s, same ? view.querySelector(s) : null]).map(([s, el]) => [s, el?.scrollLeft, el?.scrollTop]);
+  const settle = same && key === 'kanban' ? remember(view) : null;
+  const inner = ['#gantt', '.board', '.scroll', '[data-keep=todo]', '[data-keep=doing]', '[data-keep=blocked]', '[data-keep=done]'].map((s) => [s, same ? view.querySelector(s) : null]).map(([s, el]) => [s, el?.scrollLeft, el?.scrollTop]);
   // Mỗi lần vẽ dùng một khung mới để các sự kiện cũ không cộng dồn.
-  const box = document.createElement('div'); box.className = `v-${key}`; box.innerHTML = draw(); view.replaceChildren(box);
+  const box = document.createElement('div'); box.className = `v-${key}`; box.innerHTML = draw();
+  // Đổi tab: màn hình mới trượt nhẹ vào theo đúng chiều của menu.
+  if (shown && !same) { const order = Object.keys(VIEWS); box.classList.add('enter'); box.style.setProperty('--from', order.indexOf(key) > order.indexOf(shown) ? '28px' : '-28px'); }
+  view.replaceChildren(box);
   bind?.(box, setBusy);
   if (same) { for (const [s, x, y] of inner) { const el = box.querySelector(s); if (el && x !== undefined) { el.scrollLeft = x; el.scrollTop = y; } } if (focus) document.getElementById(focus)?.focus({ preventScroll: true }); } else { if (key === 'gantt') T.scrollToToday(box); if (shown) scrollTo(0, 0); }
+  settle?.(box);
   shown = key;
-  for (const a of nav.children) mark(a, a.hash === `#${key}`);
+  for (const a of nav.querySelectorAll('a')) mark(a, a.hash === `#${key}`);
+  glide();
   document.getElementById('project').textContent = store.project.name; document.title = `${VIEWS[key][0]} | ${store.project.name}`;
   header();
 }
+// Ô nền của mục đang chọn trượt giữa các mục trong menu.
+function glide() {
+  const a = nav.querySelector('a[aria-current]'), first = glider.hidden;
+  if (!a) { glider.hidden = true; return; }
+  if (first) glider.style.transition = 'none';
+  glider.hidden = false; glider.style.transform = `translateY(${a.offsetTop}px)`; glider.style.height = `${a.offsetHeight}px`;
+  if (first) { glider.getBoundingClientRect(); glider.style.transition = ''; }
+}
+addEventListener('resize', glide);
 function header(error) {
+  const n = T.toDecide().length; let badge = todayLink.querySelector('.count');
+  if (n && !badge) { badge = document.createElement('b'); badge.className = 'count'; todayLink.append(badge); }
+  if (badge) { if (n) { badge.textContent = n; badge.setAttribute('aria-label', `, ${n} waiting for your approval`); } else badge.remove(); }
+  create.hidden = !store.adapter || !canCreate();
   conn.className = error ? 'bad' : store.adapter?.kind ?? '';
   mark(conn, current() === 'data');
   document.getElementById('conn-text').textContent = error ? 'Disconnected' : store.adapter?.kind === 'demo' ? 'Sample data' : team ? (D.waiting() ? `${D.waiting()} to approve` : store.get('members', access.memberId)?.name ?? access.email) : store.problems.length ? 'Files need checking' : 'Connected';
@@ -62,7 +84,8 @@ async function openFolder(handle) {
 }
 
 const actions = {
-  'task-new': () => T.editTask(), task: (d) => T.editTask(d.id), update: (d) => T.dailyUpdate(d.id),
+  accept: (d, b) => { b.disabled = true; return T.decide(d, true); }, decline: (d, b) => { b.disabled = true; return T.decide(d, false); }, withdraw: (d, b) => { b.disabled = true; return T.withdraw(d); },
+  level: (d) => D.setLevel(d.id, d.n), task: (d) => T.editTask(d.id), update: (d) => T.dailyUpdate(d.id),
   day: (d) => { T.ui.day = addDays(T.ui.day, Number(d.n)); render(); }, zoom: (d) => { T.ui.zoom = d.n; shown = null; render(); },
   account: (d) => D.editAccount(d.id), approve: (d) => D.approve(d.id), 'send-code': (d) => D.sendCode(d.id), password: () => D.changePassword(), signout: async () => { await auth.signOut(); location.reload(); },
   member: (d) => D.editMember(d.id), project: () => D.editProject(),
@@ -82,7 +105,7 @@ const changes = {
   'auto-approve': (_, __, el) => D.setAutoApprove(el.checked), status: (v, d) => T.setStatus(d.id, v), me: (v) => { setMe(v); render(); },
   link: (v) => { const p = parseShareLink(v); D.ui.link = p.ok ? p.url : v.trim(); D.saveLink(p.ok ? p.url : ''); render(); },
 };
-view.addEventListener('click', (e) => { const b = e.target.closest('[data-act]'); if (b && !b.disabled) actions[b.dataset.act]?.(b.dataset); });
+view.addEventListener('click', (e) => { const b = e.target.closest('[data-act]'); if (b && !b.disabled) actions[b.dataset.act]?.(b.dataset, b); });
 view.addEventListener('change', (e) => { const k = e.target.dataset?.change; if (k) changes[k]?.(e.target.value, e.target.dataset, e.target); });
 addEventListener('hashchange', () => { render(); if (team && store.adapter && current() === 'data') D.loadAccounts().then(render, () => {}); });
 store.addEventListener('change', render); store.addEventListener('sync', () => header());
