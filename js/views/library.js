@@ -174,7 +174,7 @@ export function bindLibrary(root) {
     else { const s = now_.spots.get(id), dir = e.key === 'ArrowDown' ? 1 : -1, near = [...now_.spots].filter(([, p]) => p.x === s.x && (p.y - s.y) * dir > 0).sort((a, b) => (a[1].y - b[1].y) * dir)[0]; to(near?.[0]); }
   });
 }
-addEventListener('keydown', (e) => { if (e.key !== '/' || e.ctrlKey || e.metaKey || e.altKey || document.querySelector('dialog[open]') || e.target.closest?.('input,textarea,select')) return; const q = document.getElementById('lib-q'); if (q) { e.preventDefault(); q.focus(); q.select(); } });
+addEventListener('keydown', (e) => { if (e.key !== '/' || e.ctrlKey || e.metaKey || e.altKey || document.querySelector('dialog[open]') || e.target.closest?.('input:not([type=checkbox]),textarea,select')) return; const q = document.getElementById('lib-q'); if (q) { e.preventDefault(); q.focus(); q.select(); } });
 
 /* ---------- Thêm và sửa ---------- */
 // Gõ tên, hoặc dán link: tên lấy từ tên file trong link.
