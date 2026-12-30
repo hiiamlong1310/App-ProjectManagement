@@ -86,7 +86,7 @@ end $$;
 
 -- Các phần member được tự sửa trong công việc của mình. Ngày và người phụ trách thì phải xin duyệt (asks).
 create or replace function private.locked_part(p_task jsonb) returns jsonb
-language sql immutable set search_path = '' as $$ select p_task - array['title', 'priority', 'progress', 'status', 'note', 'links', 'asks', 'updatedAt', 'updatedBy'] $$;
+language sql immutable set search_path = '' as $$ select p_task - array['title', 'priority', 'important', 'blocker', 'progress', 'status', 'note', 'links', 'asks', 'updatedAt', 'updatedBy'] $$;
 create or replace function private.is_range(p jsonb) returns boolean
 language sql immutable set search_path = '' as $$
   select coalesce(p ->> 'start' ~ '^\d{4}-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])$' and p ->> 'end' ~ '^\d{4}-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])$' and p ->> 'start' <= p ->> 'end', false)
@@ -114,7 +114,8 @@ declare cur public.records;
 begin
   select * into cur from public.records where coll = 'tasks' and id = p_id;
   if p_new ->> 'memberId' is distinct from p_me or length(btrim(coalesce(p_new ->> 'title', ''))) not between 1 and 200
-    or coalesce(p_new ->> 'priority', 'normal') not in ('high', 'normal', 'low') then return false; end if;
+    or coalesce(p_new ->> 'priority', 'normal') not in ('high', 'normal', 'low') or coalesce(p_new ->> 'important', 'low') not in ('high', 'low')
+    or length(coalesce(p_new ->> 'blocker', '')) > 300 then return false; end if;
   if cur.id is null then
     return private.is_range(p_new) and coalesce(p_new ->> 'status' in ('todo', 'doing', 'blocked', 'done'), false) and not p_new ? 'answer' and private.asks_ok(p_new -> 'asks', null, p_me);
   end if;
@@ -262,7 +263,7 @@ end $$;
 -- Người chưa được duyệt hoặc bị khóa chỉ biết trạng thái của mình, không nhận thêm gì.
 create or replace function public.my_account() returns jsonb
 language sql stable security definer set search_path = '' as $$
-  select case when a.active then jsonb_build_object('email', a.email, 'role', a.role, 'memberId', a.member_id, 'schema', 2)
+  select case when a.active then jsonb_build_object('email', a.email, 'role', a.role, 'memberId', a.member_id, 'schema', 3)
       || case when a.role = 'admin' then jsonb_build_object('autoApprove', (select o.auto_approve from private.options o)) else '{}' end
     else jsonb_build_object('blocked', case when a.pending then 'pending' else 'off' end) end
   from private.my_row() a where a.email is not null

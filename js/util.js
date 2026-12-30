@@ -22,11 +22,24 @@ export const safeId = (id) => typeof id === 'string' && /^[A-Za-z0-9_-]{1,120}$/
 // Đính kèm bằng link: mỗi link một dòng. Chỉ nhận http và https, để link không chạy được mã.
 export const splitLinks = (text) => [...new Set(String(text ?? '').split(/\s+/).filter(Boolean))];
 export const safeLink = (s) => { try { const u = new URL(s); return /^https?:$/.test(u.protocol) ? u.href : ''; } catch { return ''; } };
-const KINDS = { x: 'Excel file', w: 'Word file', p: 'PowerPoint file', b: 'PDF or document', f: 'Folder', i: 'Image', v: 'Video' };
-export function linkName(s) {
-  const u = new URL(s), kind = u.pathname.match(/^\/:([a-z]):\//i)?.[1]?.toLowerCase();
-  if (kind) return KINDS[kind] ?? 'SharePoint file';
-  let last = u.pathname.split('/').filter(Boolean).at(-1) ?? ''; try { last = decodeURIComponent(last); } catch { /* giữ nguyên */ }
-  return /\.[a-z0-9]{2,5}$/i.test(last) ? last : u.hostname.replace(/^www\./, '');
+// Nhận loại file từ link: mã loại của SharePoint (/:x:/), đuôi file, hoặc địa chỉ Google. Không mở link, chỉ đọc địa chỉ.
+const TYPES = { excel: ['Excel', 'sheet', 't-mint'], word: ['Word', 'doc', 't-blue'], slides: ['PowerPoint', 'slides', 't-peach'], pdf: ['PDF', 'doc', 't-rose'], folder: ['Folder', 'folder', 't-butter'], image: ['Image', 'image', 't-lilac'], video: ['Video', 'video', 't-lilac'], note: ['OneNote', 'doc', 't-lilac'], csv: ['CSV', 'sheet', 't-mint'], zip: ['ZIP', 'folder', 't-slate'], text: ['Text', 'doc', 't-slate'], cad: ['CAD', 'doc', 't-blue'], mail: ['Email', 'doc', 't-butter'], gsheet: ['Google Sheet', 'sheet', 't-mint'], gdoc: ['Google Doc', 'doc', 't-blue'], gslides: ['Google Slides', 'slides', 't-butter'], form: ['Form', 'doc', 't-lilac'], file: ['File', 'doc', 't-slate'], web: ['Web page', 'globe', 't-slate'] };
+const SHARED = { x: 'excel', w: 'word', p: 'slides', b: 'pdf', f: 'folder', i: 'image', v: 'video', o: 'note', u: 'file', t: 'text' };
+const ENDINGS = { excel: 'xlsx xls xlsm xlsb', word: 'docx doc docm rtf', slides: 'pptx ppt pptm ppsx', pdf: 'pdf', image: 'png jpg jpeg gif webp bmp svg heic tif tiff', video: 'mp4 mov avi mkv webm wmv', note: 'one', csv: 'csv', zip: 'zip rar 7z', text: 'txt log md', cad: 'dwg dxf step stp igs iges stl', mail: 'msg eml' };
+const GOOGLE = { spreadsheets: 'gsheet', document: 'gdoc', presentation: 'gslides', forms: 'form' };
+const byEnding = (name) => { const e = name.match(/\.([a-z0-9]{2,5})$/i)?.[1].toLowerCase(); return e && Object.keys(ENDINGS).find((k) => ENDINGS[k].split(' ').includes(e)); };
+export function fileKind(s) {
+  const u = new URL(s), say = (k, name = '') => ({ kind: k, label: TYPES[k][0], icon: TYPES[k][1], tone: TYPES[k][2], name });
+  const last = (path) => { const x = path.split('/').filter(Boolean).at(-1) ?? ''; try { return decodeURIComponent(x); } catch { return x; } };
+  const name = [u.searchParams.get('file'), last(u.searchParams.get('id') ?? ''), last(u.pathname)].find((x) => x && byEnding(x)) ?? '', shared = SHARED[u.pathname.match(/^\/:([a-z]+):\//i)?.[1]?.toLowerCase()];
+  if (shared) return say(shared, name);
+  if (name) return say(byEnding(name), name);
+  if (u.hostname === 'docs.google.com') return say(GOOGLE[u.pathname.split('/')[1]] ?? 'file');
+  if (u.hostname === 'forms.office.com' || u.hostname === 'forms.gle') return say('form');
+  if (/\/folders\//.test(u.pathname) || (/\/Forms\/[^/]+\.aspx$/i.test(u.pathname) && u.searchParams.get('id'))) return say('folder');
+  if (u.hostname === 'drive.google.com' || /^\/:[a-z]+:\//i.test(u.pathname)) return say('file');
+  return say('web', u.hostname.replace(/^www\./, ''));
 }
+// Bỏ dấu để tìm: "lap" khớp với "lắp".
+export const plain = (s) => String(s).normalize('NFC').replace(/./gsu, (c) => c.normalize('NFD').replace(/[\u0300-\u036f]/g, '')).replace(/đ/gi, 'd').toLowerCase();
 export const clamp = (n, a, b) => Math.min(b, Math.max(a, n));

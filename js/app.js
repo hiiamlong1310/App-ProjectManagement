@@ -36,7 +36,7 @@ function render() {
   pending = false;
   const key = current(), [, draw, bind] = VIEWS[key], same = key === shown;
   const focus = same && view.contains(document.activeElement) ? document.activeElement.id : '';
-  const settle = same && key === 'kanban' ? remember(view) : null;
+  const settle = same && (key === 'kanban' || key === 'today') ? remember(view) : null;
   const inner = ['#gantt', '.board', '.scroll', '[data-keep=todo]', '[data-keep=doing]', '[data-keep=blocked]', '[data-keep=done]'].map((s) => [s, same ? view.querySelector(s) : null]).map(([s, el]) => [s, el?.scrollLeft, el?.scrollTop]);
   // Mỗi lần vẽ dùng một khung mới để các sự kiện cũ không cộng dồn.
   const box = document.createElement('div'); box.className = `v-${key}`; box.innerHTML = draw();

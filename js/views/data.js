@@ -3,8 +3,8 @@ import { store } from '../store.js';
 import { parseShareLink } from '../link.js';
 import { folderSupported } from '../adapters/folder.js';
 import { form, options, people, tagFor, avatar, pill, message, toast } from '../ui.js';
-import { access, isAdmin, isManager, oldDatabase, ROLES } from '../access.js';
-import { OLD_DB } from './tasks.js';
+import { access, isAdmin, isManager, ROLES } from '../access.js';
+import { oldDb } from './tasks.js';
 import { nameOf } from '../model.js';
 import * as auth from '../auth.js';
 
@@ -20,7 +20,7 @@ const sorted = (coll) => store.all(coll).sort((a, b) => a.name.localeCompare(b.n
 export function teamView() {
   const p = store.project, me = store.get('members', access.memberId), edit = isManager();
   const chip = (act, x, html) => `<li>${edit ? `<button data-act="${act}" data-id="${esc(x.id)}">${html}</button>` : `<span>${html}</span>`}</li>`;
-  return `<div class="bar"><h2>Settings</h2></div>${oldDatabase() ? OLD_DB : ''}
+  return `<div class="bar"><h2>Settings</h2></div>${oldDb()}
   <section class="panel me">${avatar(me)}<div><h3>${esc(me?.name ?? access.email)}</h3><p>${esc(access.email)} ${pill(TONE[access.role], nameOf(ROLES, access.role))}</p></div><p class="acts"><button data-act="password">Change password</button><button data-act="signout">Sign out</button></p></section>
   ${isAdmin() ? `<section class="panel accounts"><div class="bar"><h3>Accounts</h3><button class="primary" data-act="account">Add account</button></div>
     <p class="muted">Anyone can create an account from the sign-in screen. ${access.autoApprove ? 'New people get in right away as Member.' : 'New people see nothing until you approve them.'} You can also add someone yourself, and they get a code by email.</p>

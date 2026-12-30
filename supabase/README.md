@@ -90,7 +90,7 @@ Admin cũng có thể tự thêm người bằng **Add account**. Người đó 
 |---|---|---|---|
 | Duyệt, thêm, khóa, đổi quyền tài khoản | ✔ | | |
 | Tạo việc mới | ✔ | ✔ | ✔ |
-| Sửa tên việc, mức ưu tiên, trạng thái, ghi chú, link | tất cả | tất cả | việc của mình |
+| Sửa tên việc, Priority, Important, trạng thái, lý do Blocked, ghi chú, link | tất cả | tất cả | việc của mình |
 | Đổi ngày bắt đầu, Due date (CP); xóa việc | ✔ | ✔ | gửi yêu cầu, Admin hoặc Supervisor duyệt |
 | Giao việc cho người khác | ✔ | ✔ | gửi yêu cầu, người được giao, Supervisor hoặc Admin đồng ý |
 | Duyệt yêu cầu | ✔ | ✔ | chỉ việc được giao cho mình |

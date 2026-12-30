@@ -1,11 +1,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { parseShareLink, encodeShareUrl } from '../js/link.js';
-import { applyProgress, applyStatus, askFor, settle, dueChoices, startChoices } from '../js/model.js';
+import { applyProgress, applyStatus, askFor, settle, levelOf, PRIORITIES, IMPORTANCE } from '../js/model.js';
 import { GraphAdapter } from '../js/adapters/graph.js';
 import { explain, checkConfig } from '../js/auth.js';
-import { access, canUpdate, isManager, canCreate, oldDatabase } from '../js/access.js';
-import { splitLinks, safeLink, linkName } from '../js/util.js';
+import { access, canUpdate, isManager, canCreate, hasExtras, oldDatabase } from '../js/access.js';
+import { splitLinks, safeLink, fileKind, plain } from '../js/util.js';
 
 const L = 'https://contoso-my.sharepoint.com/:f:/p/an/IgAbc';
 test('link: nhận thư mục, bỏ email, tách link dán lặp', () => {
@@ -63,7 +63,6 @@ test('quyền: member chỉ cập nhật việc của mình', () => {
 test('link đính kèm: chỉ nhận http và https', () => {
   assert.deepEqual(splitLinks(' https://a.com/x \n\nhttps://a.com/x https://b.com '), ['https://a.com/x', 'https://b.com']); assert.equal(splitLinks('').length, 0);
   for (const x of ['javascript:alert(1)', 'data:text/html,x', 'abc', 'file:///c:/a']) assert.equal(safeLink(x), '');
-  assert.equal(linkName('https://contoso.sharepoint.com/:x:/s/a/Eab?e=1'), 'Excel file'); assert.equal(linkName('https://a.com/d/B%C3%A1o%20c%C3%A1o.pdf'), 'Báo cáo.pdf'); assert.equal(linkName('https://www.a.com/abc'), 'a.com');
 });
 test('xin duyệt: member đổi ngày hoặc giao người khác thì thành yêu cầu', () => {
   const t = { id: 't', title: 'A', memberId: 'me', start: '2026-01-01', end: '2026-01-05', asks: { remove: { by: 'me', at: 'x' } } }, same = { title: 'B', memberId: 'me', start: t.start, end: t.end, why: '' };
@@ -72,11 +71,21 @@ test('xin duyệt: member đổi ngày hoặc giao người khác thì thành y�
   assert.deepEqual([a.end, a.memberId, a.title, 'why' in a], ['2026-01-05', 'me', 'B', false]); assert.deepEqual(a.asks, { remove: { by: 'me', at: 'x' }, dates: { by: 'me', at: 'now', start: '2026-01-01', end: '2026-01-09', why: 'late' }, assign: { by: 'me', at: 'now', to: 'b' } });
   assert.deepEqual(settle(a, { memberId: 'me', start: t.start, end: '2026-02-01' }).asks, { remove: a.asks.remove, assign: a.asks.assign }); assert.deepEqual(Object.keys(settle(a, { memberId: 'c', start: t.start, end: t.end }).asks), ['remove', 'dates']);
 });
-test('ngày chọn sẵn: đúng thứ tự, không trùng', () => {
-  assert.deepEqual(dueChoices('2026-12-30').map(([d]) => d), ['2026-12-30', '2026-12-31', '2027-01-02', '2027-01-06', '2027-01-13']); assert.ok(dueChoices('2026-02-10').some(([d, l]) => d === '2026-02-28' && l === 'End of month'));
-  assert.deepEqual(startChoices('2026-12-30').map(([d]) => d), ['2026-12-30', '2026-12-31', '2027-01-04']); assert.deepEqual(startChoices('2026-12-27').map(([, l]) => l), ['Today', 'Tomorrow']); assert.equal(startChoices('2026-12-28').at(-1)[0], '2027-01-04');
+test('link: nhận đúng loại file, chỉ đọc địa chỉ', () => {
+  const sp = 'https://contoso.sharepoint.com', cases = {
+    [`${sp}/:x:/s/a/Eab?e=1`]: 'Excel', [`${sp}/:w:/r/s/a/Eab`]: 'Word', [`${sp}/:p:/g/personal/x/E`]: 'PowerPoint', [`${sp}/:b:/s/a/E`]: 'PDF', [`${sp}/:f:/s/a/E`]: 'Folder', [`${sp}/:u:/s/a/E`]: 'File', [`${sp}/:z:/s/a/E`]: 'File',
+    [`${sp}/s/a/_layouts/15/Doc.aspx?sourcedoc=%7B1%7D&file=Plan%202.xlsm&action=default`]: 'Excel', [`${sp}/s/a/Docs/Forms/AllItems.aspx?id=%2Fs%2Fa%2FDocs%2FLine%20B`]: 'Folder', [`${sp}/s/a/Docs/Forms/AllItems.aspx?id=%2Fs%2Fa%2FDocs%2Fr.pdf&parent=x`]: 'PDF',
+    'https://a.com/d/B%C3%A1o.PDF#page=2': 'PDF', 'https://a.com/x.dwg?dl=1': 'CAD', 'https://a.com/x.zip': 'ZIP', 'https://a.com/x.jpg': 'Image', 'https://docs.google.com/spreadsheets/d/1/edit': 'Google Sheet', 'https://drive.google.com/drive/folders/1': 'Folder', 'https://drive.google.com/file/d/1/view': 'File',
+    'https://www.a.com/abc': 'Web page', 'https://a.com': 'Web page', 'https://a.com/v1.25': 'Web page', 'https://a.com/%E0%A4%A.docx': 'Word',
+  };
+  for (const [u, label] of Object.entries(cases)) assert.equal(fileKind(u).label, label, u);
+  assert.equal(fileKind('https://a.com/d/B%C3%A1o%20c%C3%A1o.pdf').name, 'Báo cáo.pdf'); assert.equal(fileKind('https://www.a.com/abc').name, 'a.com');
+});
+test('mức Priority, Important và tìm tên không dấu', () => {
+  assert.deepEqual(['high', 'normal', 'low', undefined].map((x) => levelOf(PRIORITIES, x)), ['high', 'normal', 'normal', 'normal']); assert.deepEqual(['high', undefined].map((x) => levelOf(IMPORTANCE, x)), ['high', 'low']);
+  assert.equal(plain('Lắp Đồ gá'), 'lap do ga'); assert.equal(plain('Lắp'.normalize('NFD')), 'lap');
 });
 test('cơ sở dữ liệu bản cũ: member chưa tạo được việc, admin được nhắc', () => {
-  Object.assign(access, { role: 'member', memberId: 'm1', email: 'a@b.c' }); assert.equal(canCreate(), false); access.schema = 2; assert.equal(canCreate(), true);
+  Object.assign(access, { role: 'member', memberId: 'm1', email: 'a@b.c' }); assert.equal(canCreate(), false); access.schema = 2; assert.deepEqual([canCreate(), hasExtras()], [true, false]); access.schema = 3; assert.equal(hasExtras(), true);
   access.role = 'admin'; assert.equal(oldDatabase(), false); delete access.schema; assert.equal(oldDatabase(), true); assert.equal(canCreate(), true); Object.assign(access, { memberId: '', email: '' }); assert.equal(oldDatabase(), false);
 });

@@ -38,7 +38,7 @@ test('schema: quyền Admin, Supervisor, Member', { skip: !PGlite && 'chưa cài
   const join = async (who, email) => { await register(who, email); await confirm(who); };
   await join('admin', 'admin@x.com');
   const [{ a }] = await as('admin', 'select public.my_account() a');
-  assert.equal(a.role, 'admin'); assert.equal(a.email, 'admin@x.com'); assert.equal(a.schema, 2);
+  assert.equal(a.role, 'admin'); assert.equal(a.email, 'admin@x.com'); assert.equal(a.schema, 3);
 
   await as('admin', `select public.save_account('sup@x.com','Binh','Production','supervisor',true)`);
   await as('admin', `select public.save_account('mem@x.com','Chi','Quality','member',true)`);
@@ -49,8 +49,8 @@ test('schema: quyền Admin, Supervisor, Member', { skip: !PGlite && 'chưa cài
 
   await t.test('member: tự sửa tên, ưu tiên, tiến độ việc của mình; ngày và người phụ trách thì không', async () => {
     v = await save('mem', 'tasks', { ...task, progress: 50, status: 'doing', links: ['https://a.b/c'] }, v);
-    v = await save('mem', 'tasks', { ...task, title: 'B', priority: 'high', note: 'n' }, v);
-    for (const x of [{ title: ' ' }, { title: 'x'.repeat(201) }, { priority: 'boss' }, { start: '2025-12-01' }, { answer: { ok: true } }]) await denied(save('mem', 'tasks', { ...task, ...x }, v));
+    v = await save('mem', 'tasks', { ...task, title: 'B', priority: 'high', important: 'high', blocker: 'No parts', note: 'n' }, v);
+    for (const x of [{ title: ' ' }, { title: 'x'.repeat(201) }, { priority: 'boss' }, { important: 'max' }, { blocker: 'x'.repeat(301) }, { start: '2025-12-01' }, { answer: { ok: true } }]) await denied(save('mem', 'tasks', { ...task, ...x }, v));
     await denied(save('mem', 'tasks', { ...task, end: '2027-01-01' }, v)); await denied(save('mem', 'tasks', { ...task, memberId: sup }, v, true));
     await denied(save('mem', 'tasks', { ...task, id: 't2', memberId: sup, progress: 9 }, null, true));
     const [r] = await as('mem', `select data from public.records where id = 't1'`); assert.equal(r.data.updatedBy, mem);

@@ -1,8 +1,11 @@
 // Quy tắc nghiệp vụ, tách khỏi giao diện để dễ kiểm tra.
-import { today, num, isDate, addDays, dm, parse, iso } from './util.js';
+import { today, num, isDate } from './util.js';
 
 export const STATUSES = [['todo', 'To do'], ['doing', 'In progress'], ['blocked', 'Blocked'], ['done', 'Done']];
-export const PRIORITIES = [['high', 'High'], ['normal', 'Normal'], ['low', 'Low']];
+export const PRIORITIES = [['normal', 'Normal'], ['high', 'High']];
+export const IMPORTANCE = [['low', 'Low'], ['high', 'High']];
+// Việc cũ có ưu tiên Low, hoặc chưa có Important, thì hiện là mức thường.
+export const levelOf = (list, key) => (key === 'high' ? 'high' : list[0][0]);
 export const nameOf = (list, key) => list.find(([k]) => k === key)?.[1] ?? '';
 
 export const isLate = (t, day = today()) => t.status !== 'done' && isDate(t.end) && t.end < day;
@@ -36,9 +39,3 @@ export function settle(t, v) {
   if (v.memberId !== t.memberId) delete asks.assign;
   return { ...t, ...v, asks };
 }
-// Các ngày bấm chọn sẵn, bỏ ngày trùng.
-const days = (list) => list.filter(([, d], i) => list.findIndex(([, x]) => x === d) === i).map(([l, d]) => [d, l, dm(d)]);
-const byDay = (a, b) => (a[1] < b[1] ? -1 : a[1] > b[1] ? 1 : 0);
-export const dueChoices = (from = today()) => { const d = parse(from); return days([['Today', from], ['Tomorrow', addDays(from, 1)], ['In 3 days', addDays(from, 3)], ['In 1 week', addDays(from, 7)], ['In 2 weeks', addDays(from, 14)], ['End of month', iso(new Date(d.getFullYear(), d.getMonth() + 1, 0))]].sort(byDay)); };
-export const startChoices = (from = today()) => days([['Today', from], ['Tomorrow', addDays(from, 1)], ['Next Monday', addDays(from, 7 - ((parse(from).getDay() + 6) % 7))]]);
-export const laterChoices = (day) => days([['Current', day], ['+1 day', addDays(day, 1)], ['+3 days', addDays(day, 3)], ['+1 week', addDays(day, 7)]]);

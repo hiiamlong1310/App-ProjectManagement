@@ -7,6 +7,8 @@ export const isAdmin = () => access.role === 'admin';
 export const isManager = () => access.role === 'admin' || access.role === 'supervisor';
 // Bản schema.sql cũ (chưa có số schema) không cho Member tạo việc và không có bước duyệt.
 export const hasRequests = () => access.schema >= 2;
+// Bản 3 thêm Important và lý do Blocked cho Member.
+export const hasExtras = () => isManager() || access.schema >= 3;
 export const canCreate = () => isManager() || hasRequests();
-export const oldDatabase = () => isAdmin() && !!access.email && !hasRequests();
+export const oldDatabase = () => isAdmin() && !!access.email && !(access.schema >= 3);
 export const canUpdate = (task) => isManager() || (!!access.memberId && task?.memberId === access.memberId);

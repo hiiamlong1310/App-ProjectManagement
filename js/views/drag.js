@@ -5,10 +5,20 @@ const calm = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
 const slide = (el, dx, dy) => { if (!calm() && (Math.abs(dx) > 1 || Math.abs(dy) > 1)) el.animate([{ transform: `translate(${dx}px,${dy}px)` }, { transform: 'none' }], { duration: 240, easing: EASE }); };
 
 // Sau khi vẽ lại màn hình: thẻ cùng cột trượt về chỗ mới, thẻ vừa sang cột khác thì hiện dần (cột có thanh cuộn nên không bay ngang được).
+// Thanh tiến độ chạy từ số cũ tới số mới, nhãn mới (High priority, Important...) nảy nhẹ ra.
+const ROWS = '.card,.rows li[data-id]';
+const look = (el) => ({ p: el.querySelector('.meter')?.style.getPropertyValue('--p'), marks: [...el.querySelectorAll('.mark')].map((x) => x.textContent) });
 export function remember(root) {
+  const seen = new Map([...root.querySelectorAll(ROWS)].map((x) => [x.dataset.id, look(x)]));
   const old = new Map([...root.querySelectorAll('.card')].map((c) => [c.dataset.id, [c.getBoundingClientRect(), c.closest('.col')?.dataset.drop]]));
   return (next) => {
-    if (!old.size || calm()) return;
+    if (calm()) return;
+    for (const x of next.querySelectorAll(ROWS)) {
+      const was = seen.get(x.dataset.id), now = look(x); if (!was) continue;
+      if (was.p !== now.p) x.querySelector('.meter').animate([{ '--p': was.p }, { '--p': now.p }], { duration: 700, easing: EASE });
+      x.querySelectorAll('.mark').forEach((m) => { if (!was.marks.includes(m.textContent)) m.animate([{ opacity: 0, transform: 'scale(.6)' }, { transform: 'scale(1.08)', offset: .65 }, { opacity: 1, transform: 'none' }], { duration: 380, easing: 'ease-out' }); });
+    }
+    if (!old.size) return;
     for (const c of next.querySelectorAll('.card')) {
       const [r, col] = old.get(c.dataset.id) ?? [], now = c.getBoundingClientRect();
       if (r && col === c.closest('.col').dataset.drop) slide(c, r.left - now.left, r.top - now.top);

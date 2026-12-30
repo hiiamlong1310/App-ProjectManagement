@@ -6,6 +6,12 @@ Giao diện app dùng tiếng Anh. Mã nguồn không chứa dữ liệu. Dữ l
 ## Giao diện
 Màu pastel khai báo ở đầu `css/app.css` (mỗi tông có 3 mức: nền, mảng màu, chữ), icon ở `js/icons.js`. Có sẵn chế độ tối theo cài đặt của máy.
 
+## Một công việc gồm
+Tên, Assignee, Start date, Due date (CP), Priority (Normal, High), Important (Low, High), tiến độ, trạng thái, lý do khi Blocked, link và ghi chú.
+- Dán link vào thì app đọc địa chỉ và hiện loại file (Excel, PDF, PowerPoint...). App không mở file. Link rút gọn không có dấu hiệu nào thì hiện là Web page.
+- Thanh tiến độ càng cao màu càng đậm. Hoạt ảnh tự tắt khi máy bật chế độ giảm chuyển động.
+- Các ô nhập riêng (gợi ý tên, lịch, ô link, thanh tiến độ) nằm ở `js/pickers.js`.
+
 ## Chạy thử trên máy
 `python3 -m http.server 8080`, rồi mở http://localhost:8080. Không cần cài thư viện hay build.
 Kiểm tra tự động: `npm test`.

@@ -1,7 +1,7 @@
 import { checkTag } from './common.js';
 import { sampleData } from '../sample.js';
 
-const KEY = 'pm-demo-v2';
+const KEY = 'pm-demo-v3';
 // Dữ liệu mẫu, chỉ nằm trong trình duyệt này.
 export class DemoAdapter {
   kind = 'demo';
