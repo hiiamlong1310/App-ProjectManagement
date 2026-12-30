@@ -1,7 +1,7 @@
 import { esc, num, clamp, splitLinks, safeLink, dm, newId, today } from './util.js';
 import { store } from './store.js';
 import { icon } from './icons.js';
-import { canCreate, isManager } from './access.js';
+import { canCreate, isManager, hasNew } from './access.js';
 import { closeFloat, suggest, dateRange, linkBoxes, fileBox, progressBar, blockedSwitch, personPick, duo, subRows, tickRows } from './pickers.js';
 import { subsOf, newSub } from './model.js';
 
@@ -32,6 +32,9 @@ export const linkProblem = (text) => (splitLinks(text).every(safeLink) ? '' : 'E
 
 // Nút (+) thêm nhanh. kind: loại nơi đặt nút, id: cột, ô, người, công việc hoặc nhánh được bấm (xem views/add.js). key: để mã không trùng khi một người hiện ở hai biểu đồ.
 export const plus = (kind, id, label, key = kind) => (canCreate() && (id || kind !== 'who' || isManager()) ? `<button type="button" id="add-${key}-${esc(id || 'none')}" class="plus" data-act="add" data-kind="${kind}" data-id="${esc(id)}" aria-haspopup="dialog" aria-label="${esc(label)}" title="${esc(label)}">${icon('plus')}</button>` : '');
+// Nút tìm nhanh trên hàng tiêu đề của mọi màn hình; khung tìm ở views/search.js.
+const mac = /Mac|iP(hone|ad|od)/.test(navigator.platform);
+export const seek = () => `<button type="button" id="find" class="seek" data-act="search" aria-haspopup="dialog" aria-keyshortcuts="${mac ? 'Meta' : 'Control'}+K">${icon('search')}<span>Search<span> tasks${hasNew() ? ' and documents' : ''}</span></span><kbd aria-hidden="true">${mac ? '⌘ K' : 'Ctrl K'}</kbd></button>`;
 // Ảnh chữ cái của một người, tên đủ nằm trong chú thích và cho trình đọc màn hình.
 export const faceOf = (m, none = 'Unassigned') => `<span class="fa" title="${esc(m?.name ?? none)}">${avatar(m, true)}<span class="sr">${esc(m?.name ?? none)}</span></span>`;
 // Một việc nhỏ: ô đánh dấu kèm tên, rồi hạn riêng và người giữ (nếu khác người phụ trách). to: người đang được xin giao mà chưa trả lời.
@@ -68,6 +71,13 @@ function field(f) {
   return `<label class="${f.half ? 'half' : ''}"><span>${esc(f.label)}</span>${input}</label>`;
 }
 export function closeDialog() { $('dlg').close(); }
+// Form đang mở đã có gì chưa lưu thì nhắc ngay trong form, để mở khung khác không làm mất chữ đang gõ.
+let blank = '';
+const filled = () => { const f = $('dlg').querySelector('form'); return `${new URLSearchParams(new FormData(f))} ${[...f.querySelectorAll('.entry')].map((x) => x.value.trim())}`; };
+export function unsaved(say) {
+  if (!$('dlg').open || filled() === blank) return false;
+  const err = $('dlg').querySelector('.err'); if (!err.children.length) err.textContent = say; err.scrollIntoView({ block: 'nearest' }); return true;
+}
 // onSave và onDelete ném lỗi thì form vẫn mở, người dùng không mất nội dung đã nhập.
 export function form({ title, fields, onSave, onDelete, saveLabel = 'Save', done = 'Saved', check, wide, side = '', cancel = 'Cancel', del = ['Delete', 'Click again to delete', 'Deleted'] }) {
   const dlg = $('dlg'), split = side.startsWith('<aside');
@@ -97,7 +107,7 @@ export function form({ title, fields, onSave, onDelete, saveLabel = 'Save', done
   };
   const bin = f.querySelector('[data-del]');
   if (bin) bin.onclick = () => { if (bin.dataset.sure) run(() => onDelete(), del[2]); else { bin.dataset.sure = 1; bin.textContent = del[1]; } };
-  dlg.onclose = closeFloat; if (!dlg.open) dlg.showModal();
+  dlg.onclose = closeFloat; if (!dlg.open) dlg.showModal(); blank = filled();
   return f;
 }
 function conflict(f, run, fn) {

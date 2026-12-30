@@ -11,6 +11,7 @@ import { store } from '../js/store.js';
 import { workDays, track, progressOn, curve, load, busy, deadlines, habit, expand } from '../js/stats.js';
 import { buildTree, rootsOf, branchOf, above, layout, elbow, findDocs } from '../js/tree.js';
 import { sampleData } from '../js/sample.js';
+import { collect, query, parts, clip, wordsOf, MARKS } from '../js/search.js';
 
 const L = 'https://contoso-my.sharepoint.com/:f:/p/an/IgAbc';
 test('link: nhận thư mục, bỏ email, tách link dán lặp', () => {
@@ -191,6 +192,47 @@ test('Library: trả lời đề xuất', () => {
   const d = { id: 'a', parent: 'r', name: 'Old', note: 'n' }, by = { by: 'ha', at: 'x' };
   assert.deepEqual(answerDoc({ ...d, ask: { kind: 'edit', ...by, set: { name: 'New' } } }, true, 'sup', 'now'), { ...d, name: 'New', updatedBy: 'ha', updatedAt: 'now', approvedBy: 'sup' }); assert.deepEqual(answerDoc({ ...d, ask: { kind: 'edit', ...by, set: { name: 'New' } } }, false), d);
   assert.equal(answerDoc({ ...d, ask: { kind: 'add', ...by } }, false), null); assert.equal(answerDoc({ ...d, ask: { kind: 'remove', ...by } }, true), null); assert.deepEqual(answerDoc({ ...d, ask: { kind: 'remove', ...by } }, false), d); assert.equal('ask' in answerDoc({ ...d, ask: { kind: 'add', ...by } }, true, 's', 'n'), false);
+});
+/* Tìm nhanh */
+const people = { a: { id: 'a', name: 'Trần Thị Lan' }, b: { id: 'b', name: 'Nguyễn Hà' } }, D = '2026-03-10';
+const work = (id, title, more) => ({ id, title, memberId: 'a', status: 'doing', progress: 40, start: '2026-03-01', end: '2026-03-20', priority: 'normal', important: 'low', ...more });
+const pile = (tasks, more) => collect({ tasks, person: (id) => people[id], day: D, ...more });
+const ids = (items, text, more) => query(items, { text, day: D, ...more }).rows.map((x) => x.id);
+test('tìm nhanh: không phân biệt dấu, thứ tự từ, và trộn được tên việc, người, trạng thái', () => {
+  const items = pile([work('t1', 'Lắp máy gắn linh kiện 2'), work('t2', 'Đo độ dày lớp mạ', { memberId: 'b', status: 'blocked', blocker: 'Chờ mẫu' }), work('t3', 'Kiểm tra máy in')]);
+  assert.deepEqual(ids(items, 'linh kien lap'), ['t1']); assert.deepEqual(ids(items, 'do day'), ['t2']); assert.deepEqual(ids(items, 'ĐO'), ['t2']);
+  assert.deepEqual(ids(items, 'ha blocked'), ['t2']); assert.deepEqual(ids(items, 'lan may').sort(), ['t1', 't3']); assert.deepEqual(ids(items, 'lan blocked'), []);
+  assert.deepEqual(ids(items, 'cho mau'), ['t2'], 'tìm được theo lý do Blocked');
+});
+test('tìm nhanh: khớp ở tên đứng trước, việc đã xong đứng sau, gõ 1-2 chữ chỉ tính đầu từ', () => {
+  const items = pile([work('done', 'Audit report', { status: 'done' }), work('note', 'Line check', { note: 'See the audit file' }), work('late', 'Audit line', { end: '2026-03-05' }), work('next', 'Audit tools', { end: '2026-03-15' })]);
+  assert.deepEqual(ids(items, 'audit'), ['late', 'next', 'done', 'note']); assert.deepEqual(ids(items, 'ch'), ['note']); assert.deepEqual(ids(items, 'it'), [], 'không khớp giữa từ Audit');
+  assert.deepEqual(query(items, { text: 'audit file', day: D }).rows[0].why.slice(0, 2), ['Note', 'See the audit file']);
+});
+test('tìm nhanh: báo cáo ngày, tên file, việc nhỏ và tài liệu', () => {
+  const t = work('t1', 'Install mounter', { links: ['https://x.com/speed%20test.xlsx'], subs: [{ id: 's1', title: 'Order belts', memberId: 'b', end: '2026-03-12', done: false }, { id: 's2', title: 'Align', memberId: '', end: '', done: true }] });
+  const docs = [...buildTree([{ id: 'd1', parent: '', name: 'Equipment', links: [] }, { id: 'd2', parent: 'd1', name: 'Belt manual', links: ['https://x.com/m.pdf'], note: '' }]).values()];
+  const items = pile([t], { docs, updates: [{ taskId: 't1', date: '2026-03-09', done: 'Conveyor aligned', issue: 'Missing screws' }] });
+  assert.deepEqual(ids(items, 'conveyor'), ['t1']); assert.equal(query(items, { text: 'screws', day: D }).rows[0].why[0], '9 Mar, issue'); assert.deepEqual(ids(items, 'speed test'), ['t1']);
+  assert.deepEqual(ids(items, 'belt'), ['s1', 'd2'], 'việc đứng trước tài liệu'); assert.deepEqual(ids(items, 'pdf'), ['d2']); assert.deepEqual(ids(items, 'mounter'), ['t1'], 'không kéo theo việc nhỏ bên trong');
+  assert.deepEqual(ids(items, 'ha'), ['s1'], 'việc nhỏ giao cho Hà'); assert.deepEqual(ids(items, 'equipment'), ['d1']);
+});
+test('tìm nhanh: bộ lọc bấm sẵn đếm đúng số dòng sẽ còn lại', () => {
+  const items = pile([work('late', 'A', { end: '2026-03-05', priority: 'high' }), work('soon', 'B', { end: '2026-03-15', subs: [{ id: 's1', title: 'C', memberId: 'b', end: '', done: false }, { id: 's2', title: 'D', memberId: '', end: '', done: false }] }), work('far', 'E', { end: '2026-04-15', memberId: '' }), work('done', 'F', { status: 'done', end: '2026-03-02' })]);
+  const all = query(items, { day: D }); assert.deepEqual(all.marks, { late: 1, blocked: 0, soon: 2, high: 1, star: 0, done: 1 }); assert.deepEqual(Object.keys(all.marks), MARKS.map(([k]) => k));
+  assert.deepEqual(ids(items, '', { marks: ['soon'] }), ['soon', 's1'], 'có việc nhỏ giao cho người khác, không có việc nhỏ của chính người phụ trách'); assert.deepEqual(ids(items, '', { who: 'b' }), ['s1']); assert.deepEqual(ids(items, '', { who: '' }), ['far']);
+  assert.equal(query(items, { marks: ['late'], day: D }).marks.high, 1); assert.deepEqual(ids(items, '', { marks: ['late', 'done'] }), []);
+});
+test('tìm nhanh: gõ nhầm vẫn ra tên gần giống, tên khác hẳn thì không', () => {
+  const items = pile([work('t1', 'Install component mounter 2'), work('t2', 'Calibrate camera')]);
+  for (const x of ['mouter', 'monuter', 'mounterr']) { const r = query(items, { text: x, day: D }); assert.equal(r.guess, true, x); assert.deepEqual(r.rows.map((y) => y.id), ['t1'], x); }
+  assert.deepEqual(ids(items, 'zzzz'), []); assert.equal(query(items, { text: 'mount', day: D }).guess, false);
+});
+test('tìm nhanh: tô đúng chữ khớp, cắt đoạn văn dài quanh chữ đó', () => {
+  const on = (raw, text) => parts(raw, wordsOf(text)).filter(([, x]) => x).map(([t]) => t);
+  assert.deepEqual(on('Đo độ dày'.normalize('NFD'), 'do day'), ['Đo', 'dày'], 'mỗi từ chỉ tô chỗ khớp đầu tiên'); assert.deepEqual(on('Lắp máy', 'may'), ['máy']); assert.deepEqual(on('장비 점검', '점검'), ['점검']); assert.deepEqual(on('<b>Bold</b>', 'bold'), ['Bold']);
+  assert.equal(parts('Lắp <máy>', ['may']).map(([t]) => t).join(''), 'Lắp <máy>');
+  const cut = clip(`${'word '.repeat(60)}target ${'tail '.repeat(60)}`, ['target']); assert.ok(cut.length < 125 && cut.includes('target') && cut.startsWith('…') && cut.endsWith('…'));
 });
 test('dữ liệu mẫu: % khớp với việc nhỏ, thông báo và nhánh đều có thật', () => {
   const s = sampleData(), ids = new Set([...s.tasks, ...s.library].map((x) => x.id));

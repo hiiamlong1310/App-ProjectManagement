@@ -29,6 +29,14 @@ Gõ tên rồi Enter, khung vẫn mở để thêm tiếp. **More options** mở
 | Một công việc | Người, ngày, Priority, Important của việc đó. Chọn **Sub task** để thêm việc nhỏ vào chính việc đó |
 | Một ô trong Library | Nhánh mới nằm dưới ô đó. Dán link thì tên lấy theo tên file |
 
+## Tìm nhanh
+Nút **Search** ở hàng tiêu đề của mọi tab, phím `Ctrl + K`, hoặc phím `/` (riêng ở Library, phím này mở ô tìm của Library).
+- Tìm công việc, việc nhỏ, tài liệu trong Library và cả tên tab. Không phân biệt dấu, không cần đúng thứ tự từ. Gõ nhầm một hai chữ thì gợi ý tên gần giống.
+- Gõ trộn được tên việc, người, trạng thái, hạn (`late`, `today`, `tomorrow`), ghi chú, lý do Blocked, nội dung Daily updates và tên file. Ví dụ: `ha blocked`.
+- Không muốn gõ thì bấm Overdue, Blocked, Due in 7 days... hoặc tên một người. Số trên nút là số dòng sẽ còn lại.
+- Mũi tên để chọn, Enter để mở, Ctrl + Enter mở thẳng file của tài liệu, Esc để đóng. Không có kết quả thì Enter mở form tạo việc với tên vừa gõ.
+- Khớp ở tên đứng trước, việc đã xong đứng sau. Cách tìm nằm ở `js/search.js`, giao diện ở `js/views/search.js`.
+
 ## Nút gạt Summary
 Mỗi tab nhớ riêng, trên từng máy. Bật lên thì mỗi việc còn một dòng gồm người, tên, hạn và %. Report còn một bảng, mỗi người một dòng. Library còn tên các ô.
 

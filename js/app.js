@@ -19,6 +19,7 @@ import * as L from './views/library.js';
 import { openAdd } from './views/add.js';
 import { showSubs, tick } from './views/subs.js';
 import { updateBell, unread, popups } from './views/bell.js';
+import { openSearch, setPlaces } from './views/search.js';
 import { pickDay, closeFloat, replace } from './pickers.js';
 import { remember } from './views/drag.js';
 
@@ -32,7 +33,11 @@ const NAV_TONE = { today: 'butter', kanban: 'blue', gantt: 'lilac', matrix: 'ros
 nav.innerHTML = Object.entries(NAV_TONE).map(([k, tone]) => `<a href="#${k}"><span class="tile t-${tone}">${icon(k)}</span>${VIEWS[k][0]}</a>`).join('') + '<i class="glider" hidden></i>';
 const glider = nav.querySelector('.glider'), todayLink = nav.querySelector('a'), docsLink = nav.querySelector('[href="#library"]'), create = document.getElementById('new');
 create.querySelector('span').innerHTML = icon('plus'); create.onclick = () => T.newTask();
+const seek = document.getElementById('seek'), bell = document.getElementById('bell'); seek.innerHTML = icon('search'); seek.onclick = openSearch;
 conn.querySelector('.tile').innerHTML = icon(team ? 'users' : 'data'); conn.querySelector('b').textContent = VIEWS.data[0];
+// Khung tìm kiếm cũng mở được các màn hình theo tên hoặc theo từ hay dùng.
+const ALSO = { today: 'daily progress updates', kanban: 'board status', gantt: 'schedule timeline', matrix: 'matrix priority important', report: 'charts workload', library: 'documents files', data: 'data account members holidays backup project' };
+setPlaces(() => [...Object.keys(VIEWS).map((k) => ({ title: VIEWS[k][0], icon: k !== 'data' ? k : team ? 'users' : 'data', tone: `t-${NAV_TONE[k] ?? 'slate'}`, hash: `#${k}`, also: ALSO[k] })), ...(canCreate() ? [{ title: 'New task', note: 'Open the form', icon: 'plus', tone: 't-lilac', also: 'add create', run: () => T.newTask() }] : []), ...(bell.hidden ? [] : [{ title: 'Notifications', note: 'Open the list', icon: 'bell', tone: 't-lilac', also: 'bell', run: () => bell.click() }])]);
 const mark = (a, on) => { if (on) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current'); };
 let busy = false, pending = false, shown = null;
 const setBusy = (v) => { busy = v; if (!v && pending) setTimeout(render); };
@@ -81,7 +86,7 @@ function badge(link, n) {
 function header(error) {
   badge(todayLink, T.toDecide().length); badge(docsLink, L.docsToDecide()); updateBell();
   document.title = `${unread() ? `(${unread()}) ` : ''}${VIEWS[current()][0]} | ${store.project.name}`;
-  create.hidden = !store.adapter || !canCreate();
+  create.hidden = !store.adapter || !canCreate(); seek.hidden = !store.adapter;
   conn.className = error ? 'bad' : store.adapter?.kind ?? '';
   mark(conn, current() === 'data');
   document.getElementById('conn-text').textContent = error ? 'Disconnected' : store.adapter?.kind === 'demo' ? 'Sample data' : team ? (D.waiting() ? `${D.waiting()} to approve` : store.get('members', access.memberId)?.name ?? access.email) : store.problems.length ? 'Files need checking' : 'Connected';
@@ -111,7 +116,7 @@ const actions = {
   level: (d) => D.setLevel(d.id, d.n), task: (d) => T.editTask(d.id), update: (d) => T.dailyUpdate(d.id),
   day: (d) => goDay(addDays(T.ui.day, Number(d.n))), goday: (d) => goDay(d.n), now: () => (current() === 'gantt' ? T.scrollToToday(view, calm() ? 'instant' : 'smooth') : goDay(today())),
   pickday: (_, b) => { setBusy(true); pickDay(b, T.ui.day, (day) => { T.ui.day = day; pending = true; }, () => setBusy(false)); },
-  add: (_, b) => openAdd(b), subs: (d) => unfold(d.id),
+  search: openSearch, add: (_, b) => openAdd(b), subs: (d) => unfold(d.id),
   doc: (d) => L.pickDoc(d.id), 'doc-go': (d) => L.goDoc(d.id), 'doc-fold': (d) => L.foldDoc(d.id), 'doc-all': (d) => L.foldAll(!!d.n), 'doc-zoom': (d) => L.zoomDoc(Number(d.n)), 'doc-edit': (d) => L.editDoc(d.id), 'doc-close': () => L.closeDoc(),
   'doc-decide': (d, b) => { b.parentElement.querySelectorAll('button').forEach((x) => { x.disabled = true; }); return L.decideDocs(d.items, !!d.n); },
   who: (d) => { T.ui.member = d.id; render(); }, focus: (d) => { T.ui.member = T.ui.member === d.id ? '' : d.id; render(); }, mark: (d) => toggleMark(d.id, d.n), everyone: () => { T.ui.everyone = !T.ui.everyone; render(); },

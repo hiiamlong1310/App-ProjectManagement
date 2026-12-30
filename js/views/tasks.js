@@ -2,7 +2,7 @@ import { esc, today, addDays, diffDays, dm, dmy, dates, monthYear, weekday, week
 import { store } from '../store.js';
 import { holidays, holidayOn } from '../holidays.js';
 import { STATUSES, PRIORITIES, IMPORTANCE, levelOf, nameOf, isLate, applyProgress, applyStatus, askFor, settle, subsOf, subCount, fromSubs, markSubs, takeSubs, clash } from '../model.js';
-import { form, people, options, quick, tagFor, pill, meter, figure, avatar, faceOf, plus, subNote, linkList, linkProblem } from '../ui.js';
+import { form, people, options, quick, tagFor, pill, meter, figure, avatar, faceOf, plus, subNote, linkList, linkProblem, seek } from '../ui.js';
 import { access, isManager, canUpdate, hasRequests, hasExtras, hasNew, oldDatabase } from '../access.js';
 import { icon } from '../icons.js';
 import { docsLike } from '../tree.js';
@@ -15,11 +15,14 @@ export const ui = { tab: 'today', member: '', everyone: false, zoom: 'day', day:
 const briefs = (() => { try { return JSON.parse(localStorage.getItem('pm-brief')) ?? {}; } catch { return {}; } })();
 export const isBrief = () => !!briefs[ui.tab];
 export function setBrief(on) { briefs[ui.tab] = on; try { localStorage.setItem('pm-brief', JSON.stringify(briefs)); } catch { /* chỉ nhớ tới khi đóng app */ } }
+// Những việc vừa mở, mới nhất trước: khung tìm kiếm hiện sẵn để mở lại không cần gõ.
+export const recent = () => { try { const l = JSON.parse(localStorage.getItem('pm-recent')); return Array.isArray(l) ? l : []; } catch { return []; } };
+const visit = (id) => { try { localStorage.setItem('pm-recent', JSON.stringify([id, ...recent().filter((x) => x !== id)].slice(0, 12))); } catch { /* không nhớ cũng không sao */ } };
 export const byEnd = (a, b) => (a.end < b.end ? -1 : a.end > b.end ? 1 : 0);
 export const chosen = () => store.all('tasks').filter((t) => !ui.member || t.memberId === ui.member);
 
 // Vài người hay được giao việc nhất hiện sẵn, mình đứng đầu, còn lại nằm sau nút More. keep: người đang được chọn, luôn hiện.
-function team(limit, keep) {
+export function team(limit, keep) {
   const n = {}; for (const t of store.all('tasks')) n[t.memberId] = (n[t.memberId] ?? 0) + 1;
   const all = store.all('members').sort((a, b) => (b.id === store.me) - (a.id === store.me) || a.name.localeCompare(b.name, 'vi')), first = (m) => (m.id === store.me ? 2 : m.id === keep ? 1 : 0);
   const top = new Set(all.length > limit + 1 ? [...all].sort((a, b) => first(b) - first(a) || (n[b.id] ?? 0) - (n[a.id] ?? 0)).slice(0, limit) : all);
@@ -28,7 +31,7 @@ function team(limit, keep) {
 const label = (m) => (m.id === store.me ? `${m.name} (me)` : m.name);
 // Tên dài viết gọn kiểu N.V. Long để nút người vừa nửa hàng; tên đủ nằm trong chú thích và cho trình đọc màn hình.
 export const short = (name) => { const w = name.trim().split(/\s+/); return name.length <= 11 || w.length < 2 ? name : `${w.slice(0, -1).map((x) => [...x][0].toLocaleUpperCase('vi')).join('.')}. ${w.at(-1)}`; };
-const nick = (m) => (m.id === store.me ? label(m) : short(m.name));
+export const nick = (m) => (m.id === store.me ? label(m) : short(m.name));
 // Ô Assignee trong form: options hiện sẵn, more hiện khi bấm More.
 function assignees(keep, blank) {
   const [top, rest] = team(5, keep), pair = (m) => [m.id, label(m)];
@@ -36,7 +39,7 @@ function assignees(keep, blank) {
 }
 
 /* ---------- Các lựa chọn của từng màn hình. Màn hình lớn: app.js chuyển khối .options sang thanh bên trái ---------- */
-export const head = (title, ...groups) => `<div class="bar"><h2>${title}</h2><label class="sw sum"><input type="checkbox" role="switch" id="brief" data-change="brief"${isBrief() ? ' checked' : ''}><i aria-hidden="true"></i><span>Summary</span></label></div><div class="options" role="group" aria-label="Options">${groups.join('')}</div>`;
+export const head = (title, ...groups) => `<div class="bar"><h2>${title}</h2>${seek()}<label class="sw sum"><input type="checkbox" role="switch" id="brief" data-change="brief"${isBrief() ? ' checked' : ''}><i aria-hidden="true"></i><span>Summary</span></label></div><div class="options" role="group" aria-label="Options">${groups.join('')}</div>`;
 export const group = (name, title, body, side = '') => `<section class="opt o-${name}"><h3>${title}${side}</h3>${body}</section>`;
 const nowButton = (away) => `<button id="opt-now" class="tonow${away ? ' away' : ''}" data-act="now">${icon('today')}Today</button>`;
 export function peopleGroup(limit = 9) {
@@ -68,7 +71,7 @@ const flags = (t) => [t.priority === 'high' ? ['t-butter', 'High priority', 'fla
 export async function createTask({ subs, status = 'todo', ...v }, id = newId('t')) {
   const at = now(), t = { id, status, progress: status === 'done' ? 100 : 0, start: v.start, end: v.end, memberId: store.me };
   const all = isManager() ? { ...t, ...v } : askFor(t, v, store.me, at), list = JSON.parse(subs || '[]');
-  await store.save('tasks', list.length ? fromSubs({ ...all, ...takeSubs(all, list, store.me, at, isManager()) }) : all); return id;
+  await store.save('tasks', list.length ? fromSubs({ ...all, ...takeSubs(all, list, store.me, at, isManager()) }) : all); visit(id); return id;
 }
 export const created = (memberId, text = 'Task created') => (!isManager() && memberId !== store.me ? `${text}. Waiting for ${who(memberId)} to accept` : text);
 // Tạo nhanh: chỉ cần gõ tên. Mọi mục khác đã có sẵn lựa chọn mặc định, bấm để đổi. p: thuộc tính có sẵn khi mở từ nút (+).
@@ -91,7 +94,7 @@ const checkTask = (v) => (v.end < v.start ? 'The due date must be on or after th
 
 // draft: tên việc nhỏ đang gõ dở ở nút (+), điền sẵn vào ô thêm việc nhỏ.
 export function editTask(id, draft) {
-  const t = store.get('tasks', id); if (!t) return;
+  const t = store.get('tasks', id); if (!t) return; visit(id);
   // Việc của mình: Member sửa ngay được tên, ưu tiên, tiến độ, ghi chú, link. Đổi ngày, giao người khác, xóa thì gửi yêu cầu. Việc của người khác thì chỉ xem.
   const tag = tagFor('tasks', t.id), view = !canUpdate(t), ask = !isManager(), lock = view || (ask && !hasRequests()), asks = Object.entries(t.asks ?? {});
   const only = (off, field, html) => (off ? { label: field.label, half: field.half, name: field.name, fixed: html } : field), [k, n] = subCount(t);
@@ -164,7 +167,7 @@ export const decide = (d, ok) => quick(() => store.decide(d.id, d.n, ok, d.at), 
 export const withdraw = (d) => { const t = store.get('tasks', d.id); if (!t?.asks?.[d.n]) return; const { [d.n]: _, ...asks } = t.asks; return quick(() => store.save('tasks', { ...t, asks }), 'Request withdrawn'); };
 
 export function dailyUpdate(taskId) {
-  const t = store.get('tasks', taskId); if (!t || !canUpdate(t)) return;
+  const t = store.get('tasks', taskId); if (!t || !canUpdate(t)) return; visit(taskId);
   const day = ui.day, id = `${day}_${t.memberId || 'none'}_${t.id}`, u = store.get('updates', id);
   const tagU = tagFor('updates', id), tagT = tagFor('tasks', t.id);
   // Ghi bù cho ngày cũ thì không kéo lùi tiến độ hiện tại, nên cũng không đụng tới việc nhỏ.
@@ -216,7 +219,7 @@ export function todayView() {
     ${meter(p)}
     <div class="said">${u ? `${esc(u.done)}${u.issue ? `<em>Issue: ${esc(u.issue)}</em>` : ''}` : '<span class="muted">No update for this day</span>'}${u?.issue && u.issue === t.blocker ? '' : reason(t)}${linkList([...new Set([...(u?.links ?? []), ...(t.links ?? [])])])}</div>
     <div class="rowacts">${update(t, u, u ? 'Edit' : 'Update')}${addLike(t)}</div></li>`; };
-  const part = ({ t, s }) => `<li class="given">${subTick(t, s)}<small>${pill('t-lilac', 'Sub task', 'steps')}<span>of <button class="link" data-act="task" data-id="${esc(t.id)}">${esc(t.title)}</button></span>${subNote({ ...s, end: s.end || t.end }, s.memberId)}</small></li>`;
+  const part = ({ t, s }) => `<li class="given">${subTick(t, s)}<small>${pill('t-lilac', 'Sub task', 'steps')}<span>of <button class="link" data-act="task" data-id="${esc(t.id)}" title="${esc(t.title)}">${esc(t.title)}</button></span>${subNote({ ...s, end: s.end || t.end }, s.memberId)}</small></li>`;
   return `${head(`Daily progress, ${weekday(day)} ${dmy(day)}`, dayGroup(), peopleGroup(4))}
   ${x ? `<p class="holnote">${icon('star')}<span><b>${esc(x.name)}</b>${x.start === x.end ? '' : `, ${dates(x.start, x.end)}`}${x.note ? `. ${esc(x.note)}` : ''}</span></p>` : ''}
   <dl class="figures">${figure('t-lilac', 'users', 'People updated', `${sent.length}/${withWork.length}`)}${figure('t-blue', 'list', 'Open tasks', open.filter((t) => t.status !== 'done').length)}${figure(late ? 't-rose' : 't-mint', late ? 'clock' : 'check', 'Overdue', late)}${figure(stuck ? 't-peach' : 't-mint', stuck ? 'alert' : 'check', 'Blocked', stuck)}</dl>

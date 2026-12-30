@@ -3,7 +3,7 @@ import { store } from '../store.js';
 import { holidays, saveHolidays, missingYear, vietnam } from '../holidays.js';
 import { parseShareLink } from '../link.js';
 import { folderSupported } from '../adapters/folder.js';
-import { form, options, people, tagFor, avatar, pill, message, toast, quick } from '../ui.js';
+import { form, options, people, tagFor, avatar, pill, message, toast, quick, seek } from '../ui.js';
 import { access, isAdmin, isManager, ROLES } from '../access.js';
 import { oldDb } from './tasks.js';
 import { nameOf } from '../model.js';
@@ -32,7 +32,7 @@ export function teamView() {
   const project = `<section class="panel me project"><div><h3>Project</h3><p>${esc(p.name)}</p></div>${edit ? '<p class="acts"><button data-act="project">Rename project</button></p>' : ''}</section>`;
   const rest = `<section class="panel"><h3>Members</h3>${edit ? '<p class="muted">People you can assign tasks to. Everyone with an account is here already. Add someone here if they do not need to sign in.</p>' : ''}<ul class="chips">${sorted('members').map((m) => chip('member', m, `${avatar(m, true)}${esc(m.name)}<small>${esc(m.role)}</small>`)).join('')}</ul>${edit ? '<button data-act="member">Add member</button>' : ''}</section>
   ${edit ? '<section class="panel"><h3>Backup</h3><p>Save all project data as one JSON file. The free database plan has no automatic backup, so do this regularly.</p><button data-act="export">Download backup</button></section>' : ''}`;
-  const title = `<div class="bar"><h2>Settings</h2></div>${oldDb()}`;
+  const title = `<div class="bar"><h2>Settings</h2>${seek()}</div>${oldDb()}`;
   return accounts && innerWidth >= 1680 ? `${title}<div class="halves"><div>${accounts}${holidayPanel()}</div><div>${mine}${project}${rest}</div></div>` : title + mine + accounts + project + holidayPanel() + rest;
 }
 /* Ngày nghỉ lễ: hiện trên Gantt, màn hình Today và mọi ô chọn ngày. */
@@ -111,7 +111,7 @@ export function changePassword() {
 export function dataView(cfg) {
   const demo = store.adapter?.kind === 'demo', p = store.project, parsed = ui.link ? parseShareLink(ui.link) : null, can = folderSupported();
   const people_ = store.all('members').sort((a, b) => a.name.localeCompare(b.name, 'vi'));
-  return `<div class="bar"><h2>Data</h2></div>
+  return `<div class="bar"><h2>Data</h2>${seek()}</div>
   <p class="state">${demo ? 'You are viewing <b>sample data</b>, stored only in this browser.' : `Connected to <b>${esc(store.adapter?.label)}</b>. All changes are saved to this folder.`}</p>
   ${store.problems.length ? `<div class="warn"><b>${store.problems.length} file(s) could not be read or are duplicated.</b> This usually happens when two people edit at the same time. Open the folder to check: ${store.problems.slice(0, 5).map(esc).join(', ')}</div>` : ''}
   <section class="panel"><h3>Data folder on this computer</h3>

@@ -19,6 +19,7 @@ const tree = () => buildTree(store.all('library'), (d) => !fresh(d) || isManager
 function waiting(all = nodes) {
   return [...all.values()].filter((n) => n.d.ask && !(fresh(n.d) && fresh(all.get(n.parent)?.d))).map((n) => ({ n, items: fresh(n.d) ? branchOf(all, n.id).filter((x) => fresh(x.d)) : [n] })).sort((a, b) => (a.n.d.ask.at < b.n.d.ask.at ? -1 : 1));
 }
+export const docNodes = () => (hasNew() ? [...tree().values()] : []); // cho khung tìm nhanh ở views/search.js
 export const docsToDecide = () => (hasNew() && isManager() ? waiting(tree()).length : 0);
 
 /* ---------- Thu gọn, mở rộng ---------- */
@@ -154,7 +155,7 @@ const search = (input, list) => suggest(input, (q) => { const hits = findDocs(q,
 export function bindLibrary(root) {
   const el = root.querySelector('.tree'); if (!el) return;
   if (lib.tall !== now_.S.h) { lib.tall = now_.S.h; lib.zoom = 0; } // gạt Summary: cỡ ô đổi nên xếp vừa khung lại từ đầu
-  setZoom(root, lib.zoom || fitTo(el)); if (root.classList.contains('play')) { const id = lib.goal; lib.goal = ''; if (id) { center(root, id); requestAnimationFrame(() => flash(root.querySelector(`.box[data-id="${CSS.escape(id)}"]`))); } else el.scrollTo(0, Math.max(0, (now_.root.y + now_.S.h / 2) * lib.zoom - el.clientHeight / 2 + 24)); }
+  setZoom(root, lib.zoom || fitTo(el)); if (root.classList.contains('play')) { const id = lib.goal; lib.goal = ''; if (id) { center(root, id); requestAnimationFrame(() => { const g = root.querySelector(`.box[data-id="${CSS.escape(id)}"]`); g?.querySelector('.bx').focus({ preventScroll: true }); flash(g); }); } else el.scrollTo(0, Math.max(0, (now_.root.y + now_.S.h / 2) * lib.zoom - el.clientHeight / 2 + 24)); }
   // Không có kết quả thì gợi ý thêm ô mới với đúng chữ vừa gõ.
   search(root.querySelector('#lib-q'), (hits, text) => (hits.length ? hits.slice(0, 8).map((n) => ({ id: n.id, t: n.d.name, more: [pathOf(n), linksOf(n.d).map((u) => fileKind(u).name || fileKind(u).label).slice(0, 2).join(', ') || String(n.d.note ?? '').slice(0, 90)].filter(Boolean).join(' · '), ic: kindOf(n.d)?.icon ?? 'folder' })) : [{ add: text, t: `No document matches “${text}”`, more: 'Add it as a new branch', ic: 'plus' }]));
   el.addEventListener('pointerdown', (e) => {

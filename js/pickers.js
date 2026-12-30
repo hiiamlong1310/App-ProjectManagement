@@ -6,6 +6,7 @@ import { icon } from './icons.js';
 /* ---------- Khung nổi: mỗi lúc chỉ mở một khung, bấm ra ngoài hoặc Esc thì đóng ---------- */
 let opened = null;
 export function closeFloat() { opened?.close(); }
+export function leaveFloat() { const f = opened; f?.close(); f?.back?.(); } // đóng rồi trả con trỏ về nút đã mở khung
 export const floating = (panel) => opened?.panel === panel;
 export const replace = () => opened?.place(); // khung vừa đổi cỡ thì đặt lại chỗ
 // anchor là một nút, hoặc một hàm tìm nút: màn hình phía sau vẽ lại thì nút cũ không còn, phải tìm lại theo mã.
@@ -21,8 +22,8 @@ export function float(anchor, panel, { back, onClose } = {}) {
   addEventListener('resize', place, on); addEventListener('scroll', (e) => { if (!panel.contains(e.target)) place(); }, on);
   document.addEventListener('pointerdown', (e) => { if (!panel.contains(e.target) && !spot()?.contains(e.target)) closeFloat(); }, on);
   // Esc chỉ đóng khung nổi, không đóng cả form.
-  document.addEventListener('keydown', (e) => { if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); closeFloat(); back?.(); } }, on);
-  opened = { panel, place, close() { stop.abort(); panel.hidden = true; opened = null; onClose?.(); } };
+  document.addEventListener('keydown', (e) => { if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); leaveFloat(); } }, on);
+  opened = { panel, place, back, close() { stop.abort(); panel.hidden = true; opened = null; onClose?.(); } };
 }
 
 /* ---------- Tên việc: gõ chữ nào thì gợi ý tên đã dùng có chữ đó, không phân biệt dấu ---------- */
