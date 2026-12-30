@@ -8,6 +8,7 @@ import { access, canUpdate, isManager, canCreate, hasExtras, oldDatabase } from 
 import { splitLinks, safeLink, fileKind, plain, weekNo, isWeekend, dates, addDays } from '../js/util.js';
 import { vietnam, holidays, holidayOn, missingYear, saveHolidays } from '../js/holidays.js';
 import { store } from '../js/store.js';
+import { workDays, track, progressOn, curve, load, busy, deadlines, habit } from '../js/stats.js';
 
 const L = 'https://contoso-my.sharepoint.com/:f:/p/an/IgAbc';
 test('link: nhận thư mục, bỏ email, tách link dán lặp', () => {
@@ -110,4 +111,35 @@ test('ngày lễ Việt Nam có sẵn, sửa được, thêm từng năm', async
     const starts = holidays().map((x) => x.start); assert.deepEqual(starts, [...starts].sort());
     box.set('holidays', { id: 'holidays', list: [] }); assert.deepEqual(holidays(), []); box.set('holidays', { id: 'holidays', list: [{ start: 'x' }, null, { id: 'a', name: 'Ok', start: '2027-01-02', end: '2027-01-02' }] }); assert.equal(holidays().length, 1);
   } finally { Object.assign(store, real); }
+});
+// Thứ Tư 2026-12-30; nghỉ lễ thứ Sáu 1/1.
+const NOW = '2026-12-30', OFF = [{ start: '2027-01-01', end: '2027-01-01' }], job = (id, memberId, start, end, status, progress, more) => ({ id, title: id, memberId, start, end, status, progress, ...more });
+test('Report: ngày làm việc bỏ cuối tuần và ngày lễ', () => {
+  assert.deepEqual(workDays(NOW, 4, OFF), ['2026-12-30', '2026-12-31', '2027-01-04', '2027-01-05']);
+  assert.deepEqual(workDays('2027-01-03', 3, OFF, -1), ['2026-12-29', '2026-12-30', '2026-12-31']);
+});
+test('Report: tiến độ theo ngày đi qua các mốc đã báo cáo', () => {
+  const t = job('a', 'm1', '2026-12-21', '2026-12-31', 'doing', 80, { updatedAt: '2026-12-30T03:00:00Z' }), ups = [{ taskId: 'a', date: '2026-12-24', progress: 40 }, { taskId: 'b', date: '2026-12-25', progress: 90 }], pts = track(t, ups, NOW);
+  assert.deepEqual(pts, [['2026-12-24', 40], [NOW, 80]]);
+  assert.deepEqual(['2026-12-19', '2026-12-20', '2026-12-22', '2026-12-24', '2026-12-27', NOW, '2027-01-05'].map((d) => progressOn(t, pts, d)), [0, 0, 20, 40, 60, 80, 80]);
+  assert.deepEqual(track(job('a', 'm1', NOW, NOW, 'todo', 0), [], NOW), [[NOW, 0]]);
+});
+test('Report: đường kế hoạch và thực tế tính theo số ngày làm việc', () => {
+  // Việc a: 4 ngày làm việc (28 tới 31), tới hôm nay phải xong 3/4. Việc b: 4 ngày làm việc từ thứ Hai 4/1, chưa tới.
+  const c = curve([job('a', 'm1', '2026-12-28', '2026-12-31', 'doing', 50), job('b', 'm2', '2027-01-04', '2027-01-07', 'todo', 0)], [], OFF, NOW);
+  assert.deepEqual([c.from, c.to, c.plan, c.done], ['2026-12-28', '2027-01-07', 38, 25]);
+  const at = Object.fromEntries(c.days.map((x) => [x.d, x])); assert.equal(at['2027-01-01'].plan, 50); assert.equal(at['2027-01-03'].plan, 50); assert.equal(at['2027-01-07'].plan, 100); assert.equal(at['2026-12-31'].done, null);
+  assert.equal(curve([], [], OFF, NOW), null); assert.equal(curve([job('x', '', '', '', 'todo', 0)], [], OFF, NOW), null);
+  const w = curve([job('w', 'm1', '2026-12-26', '2026-12-27', 'done', 100)], [], OFF, NOW); assert.deepEqual([w.plan, w.done], [100, 100]); // việc chỉ nằm trong cuối tuần
+  const long = curve([job('l', 'm1', '2024-01-01', '2028-12-31', 'doing', 10)], [], OFF, NOW); assert.ok(long.days.length < 200 && long.days.some((x) => x.d === NOW));
+});
+test('Report: khối lượng việc, ngày bận, hạn và báo cáo ngày', () => {
+  const people = [{ id: 'm1', name: 'An' }, { id: 'm2', name: 'Binh' }, { id: 'm3', name: 'Chi' }];
+  const tasks = [job('a', 'm1', '2026-12-21', '2026-12-24', 'doing', 50), job('b', 'm2', '2026-12-28', '2027-01-04', 'blocked', 10), job('c', 'm2', '2027-01-05', '2027-01-08', 'todo', 0), job('d', 'm3', '2026-12-28', '2026-12-29', 'done', 100, { updatedAt: '2026-12-29T03:00:00Z' }), job('e', 'gone', NOW, NOW, 'todo', 0)];
+  const l = load(tasks, people, NOW); assert.deepEqual(l.map((r) => [r.id, r.total, r.late]), [['m2', 2, 0], ['m1', 1, 1], ['m3', 0, 0], ['', 1, 0]]);
+  // Việc a trễ, 4 ngày công còn một nửa: chiếm 2 ngày làm việc tính từ hôm nay.
+  const b = busy(tasks, people, OFF, NOW, 5); assert.deepEqual(b.days, ['2026-12-30', '2026-12-31', '2027-01-04', '2027-01-05', '2027-01-06']); assert.deepEqual(b.rows.map((r) => r.cells.map((x) => x.length)), [[1, 1, 0, 0, 0], [1, 1, 1, 1, 1], [0, 0, 0, 0, 0]]);
+  assert.deepEqual(deadlines(tasks, NOW).map((x) => [x.t.id, x.n]), [['a', -6], ['e', 0], ['b', 5]]);
+  const h = habit(tasks, [{ memberId: 'm1', taskId: 'a', date: '2026-12-28', progress: 50 }, { memberId: 'm3', taskId: 'd', date: '2026-12-29', progress: 100 }], people, OFF, NOW, 4);
+  assert.deepEqual([h.days, ...h.rows.map((r) => r.cells.map((x) => x.state).join())], [['2026-12-25', '2026-12-28', '2026-12-29', '2026-12-30'], ',yes,no,no', ',no,no,no', ',no,yes,']);
 });

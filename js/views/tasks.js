@@ -9,8 +9,8 @@ import { dragCards } from './drag.js';
 
 const who = (id) => store.get('members', id)?.name ?? 'Unassigned';
 export const ui = { member: '', everyone: false, zoom: 'day', day: today(), start: null };
-const byEnd = (a, b) => (a.end < b.end ? -1 : a.end > b.end ? 1 : 0);
-const chosen = () => store.all('tasks').filter((t) => !ui.member || t.memberId === ui.member);
+export const byEnd = (a, b) => (a.end < b.end ? -1 : a.end > b.end ? 1 : 0);
+export const chosen = () => store.all('tasks').filter((t) => !ui.member || t.memberId === ui.member);
 
 // Vài người hay được giao việc nhất hiện sẵn, mình đứng đầu, còn lại nằm sau nút More. keep: người đang được chọn, luôn hiện.
 function team(limit, keep) {
@@ -20,6 +20,9 @@ function team(limit, keep) {
   return [all.filter((m) => top.has(m)), all.filter((m) => !top.has(m))];
 }
 const label = (m) => (m.id === store.me ? `${m.name} (me)` : m.name);
+// Tên dài viết gọn kiểu N.V. Long để nút người vừa nửa hàng; tên đủ nằm trong chú thích và cho trình đọc màn hình.
+export const short = (name) => { const w = name.trim().split(/\s+/); return name.length <= 11 || w.length < 2 ? name : `${w.slice(0, -1).map((x) => [...x][0].toLocaleUpperCase('vi')).join('.')}. ${w.at(-1)}`; };
+const brief = (m) => (m.id === store.me ? label(m) : short(m.name));
 // Ô Assignee trong form: options hiện sẵn, more hiện khi bấm More.
 function assignees(keep, blank) {
   const [top, rest] = team(5, keep), pair = (m) => [m.id, label(m)];
@@ -27,12 +30,12 @@ function assignees(keep, blank) {
 }
 
 /* ---------- Các lựa chọn của từng màn hình. Màn hình lớn: app.js chuyển khối .options sang thanh bên trái ---------- */
-const head = (title, ...groups) => `<div class="bar"><h2>${title}</h2></div><div class="options" role="group" aria-label="Options">${groups.join('')}</div>`;
+export const head = (title, ...groups) => `<div class="bar"><h2>${title}</h2></div><div class="options" role="group" aria-label="Options">${groups.join('')}</div>`;
 const group = (name, title, body, side = '') => `<section class="opt o-${name}"><h3>${title}${side}</h3>${body}</section>`;
 const nowButton = (away) => `<button id="opt-now" class="tonow${away ? ' away' : ''}" data-act="now">${icon('today')}Today</button>`;
-function peopleGroup(limit = 9) {
-  const [top, rest] = team(limit, ui.member), one = (id, html) => `<button id="opt-m-${esc(id || 'all')}" data-act="who" data-id="${esc(id)}" aria-pressed="${ui.member === id}">${html}</button>`;
-  return group('people', 'People', `<div class="faces">${one('', `<span class="av sm t-slate" aria-hidden="true">${icon('users')}</span><span>Everyone</span>`)}${[...top, ...(ui.everyone ? rest : [])].map((m) => one(m.id, `${avatar(m, true)}<span>${esc(label(m))}</span>`)).join('')}${rest.length ? `<button id="opt-more" class="more" data-act="everyone">${ui.everyone ? 'Show fewer' : `+${rest.length} more`}</button>` : ''}</div>`);
+export function peopleGroup(limit = 9) {
+  const [top, rest] = team(limit, ui.member), one = (id, html, name = '') => `<button id="opt-m-${esc(id || 'all')}"${name ? ` title="${esc(name)}" aria-label="${esc(name)}"` : ''} data-act="who" data-id="${esc(id)}" aria-pressed="${ui.member === id}">${html}</button>`;
+  return group('people', 'People', `<div class="faces">${one('', `<span class="av sm t-slate" aria-hidden="true">${icon('users')}</span><span>Everyone</span>`)}${[...top, ...(ui.everyone ? rest : [])].map((m) => one(m.id, `${avatar(m, true)}<span>${esc(brief(m))}</span>`, brief(m) === label(m) ? '' : m.name)).join('')}${rest.length ? `<button id="opt-more" class="more" data-act="everyone">${ui.everyone ? 'Show fewer' : `+${rest.length} more`}</button>` : ''}</div>`);
 }
 // Bảy ngày trong tuần đang xem, từ thứ Hai: thấy ngay thứ, cuối tuần, ngày lễ và hôm nay.
 function dayGroup() {

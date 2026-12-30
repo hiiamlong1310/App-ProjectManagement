@@ -12,6 +12,8 @@ import * as auth from './auth.js';
 import { gate } from './views/login.js';
 import { icon } from './icons.js';
 import * as T from './views/tasks.js';
+import { matrixView, bindMatrix, toggleMark } from './views/matrix.js';
+import { reportView, bindReport, rememberReport } from './views/report.js';
 import * as D from './views/data.js';
 import { pickDay } from './pickers.js';
 import { remember } from './views/drag.js';
@@ -21,8 +23,8 @@ const team = !!cfg.supabase?.url && location.protocol !== 'file:';
 document.body.classList.toggle('locked', team);
 const view = document.getElementById('view'), side = document.getElementById('opts'), wide = matchMedia('(min-width:1241px)'), full = matchMedia('(min-width:1680px)'), calm = matchMedia('(prefers-reduced-motion:reduce)');
 const nav = document.getElementById('nav'), conn = document.getElementById('conn'), dlg = document.getElementById('dlg');
-const VIEWS = { today: ['Today', T.todayView], kanban: ['Kanban', T.kanbanView, T.bindKanban], gantt: ['Gantt', T.ganttView, T.bindGantt], data: team ? ['Settings', D.teamView] : ['Data', () => D.dataView(cfg)] };
-const NAV_TONE = { today: 'butter', kanban: 'blue', gantt: 'lilac' };
+const VIEWS = { today: ['Today', T.todayView], kanban: ['Kanban', T.kanbanView, T.bindKanban], gantt: ['Gantt', T.ganttView, T.bindGantt], matrix: ['Eisenhower', matrixView, bindMatrix], report: ['Report', reportView, bindReport], data: team ? ['Settings', D.teamView] : ['Data', () => D.dataView(cfg)] };
+const NAV_TONE = { today: 'butter', kanban: 'blue', gantt: 'lilac', matrix: 'rose', report: 'mint' };
 nav.innerHTML = Object.entries(NAV_TONE).map(([k, tone]) => `<a href="#${k}"><span class="tile t-${tone}">${icon(k)}</span>${VIEWS[k][0]}</a>`).join('') + '<i class="glider" hidden></i>';
 const glider = nav.querySelector('.glider'), todayLink = nav.querySelector('a'), create = document.getElementById('new');
 create.querySelector('span').innerHTML = icon('plus'); create.onclick = () => T.newTask();
@@ -38,12 +40,13 @@ function render() {
   pending = false;
   const key = current(), [, draw, bind] = VIEWS[key], same = key === shown;
   const at = document.activeElement, focus = same && (view.contains(at) || side.contains(at)) ? at.id : '', down = side.scrollTop;
-  const settle = same && (key === 'kanban' || key === 'today') ? remember(view) : null;
-  const inner = ['#gantt', '.board', '.scroll', '[data-keep=todo]', '[data-keep=doing]', '[data-keep=blocked]', '[data-keep=done]'].map((s) => [s, same ? view.querySelector(s) : null]).map(([s, el]) => [s, el?.scrollLeft, el?.scrollTop]);
+  const settle = !same ? null : key === 'report' ? rememberReport(view) : ['kanban', 'today', 'matrix'].includes(key) ? remember(view, key === 'matrix') : null;
+  const inner = ['#gantt', '.board', '.scroll', ...[...view.querySelectorAll('[data-keep]')].map((e) => `[data-keep=${e.dataset.keep}]`)].map((s) => [s, same ? view.querySelector(s) : null]).map(([s, el]) => [s, el?.scrollLeft, el?.scrollTop]);
   // Mỗi lần vẽ dùng một khung mới để các sự kiện cũ không cộng dồn.
   const box = document.createElement('div'); box.className = `v-${key}`; box.innerHTML = draw();
   // Đổi tab: màn hình mới trượt nhẹ vào theo đúng chiều của menu.
   if (shown && !same) { const order = Object.keys(VIEWS); box.classList.add('enter'); box.style.setProperty('--from', order.indexOf(key) > order.indexOf(shown) ? '28px' : '-28px'); }
+  if (!same) box.classList.add('play'); // vừa mở: biểu đồ và ma trận vẽ từ đầu
   view.replaceChildren(box);
   // Màn hình lớn: mọi lựa chọn nằm gọn trong thanh bên trái.
   const opts = wide.matches ? box.querySelector('.options') : null; side.replaceChildren(...(opts ? [opts] : [])); if (same) side.scrollTop = down;
@@ -93,7 +96,7 @@ const actions = {
   level: (d) => D.setLevel(d.id, d.n), task: (d) => T.editTask(d.id), update: (d) => T.dailyUpdate(d.id),
   day: (d) => goDay(addDays(T.ui.day, Number(d.n))), goday: (d) => goDay(d.n), now: () => (current() === 'gantt' ? T.scrollToToday(view, calm.matches ? 'instant' : 'smooth') : goDay(today())),
   pickday: (_, b) => { setBusy(true); pickDay(b, T.ui.day, (day) => { T.ui.day = day; pending = true; }, () => setBusy(false)); },
-  who: (d) => { T.ui.member = d.id; render(); }, everyone: () => { T.ui.everyone = !T.ui.everyone; render(); },
+  who: (d) => { T.ui.member = d.id; render(); }, focus: (d) => { T.ui.member = T.ui.member === d.id ? '' : d.id; render(); }, mark: (d) => toggleMark(d.id, d.n), everyone: () => { T.ui.everyone = !T.ui.everyone; render(); },
   holiday: (d) => D.editHoliday(d.id), 'holidays-vn': (d) => D.addVietnam(d.n), zoom: (d) => { T.ui.zoom = d.n; shown = null; render(); document.getElementById(`opt-z-${d.n}`)?.focus({ preventScroll: true }); },
   account: (d) => D.editAccount(d.id), approve: (d) => D.approve(d.id), 'send-code': (d) => D.sendCode(d.id), password: () => D.changePassword(), signout: async () => { await auth.signOut(); location.reload(); },
   member: (d) => D.editMember(d.id), project: () => D.editProject(),

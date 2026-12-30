@@ -1,6 +1,6 @@
 # Quản lý dự án
 
-Web app tĩnh: tiến độ hàng ngày của từng người, Kanban và Gantt.
+Web app tĩnh: tiến độ hàng ngày của từng người, Kanban, Gantt, ma trận Eisenhower và báo cáo bằng biểu đồ.
 Giao diện app dùng tiếng Anh. Mã nguồn không chứa dữ liệu. Dữ liệu nằm trong Supabase của nhóm, hoặc trong thư mục SharePoint nếu không dùng Supabase.
 
 ## Giao diện
@@ -18,6 +18,24 @@ Tên, Assignee, Start date, Due date (CP), Priority (Normal, High), Important (L
 - Danh sách ngày lễ sửa trong **Settings > Holidays**. Lịch Việt Nam có sẵn ở `js/holidays.js`: năm 2026, 2027 theo thông báo chính thức; năm 2028 đến 2035 tính theo âm lịch, cần đối chiếu khi có thông báo.
 - Bấm vào một việc ở Today, Kanban hay Gantt để xem lịch sử **Daily updates**: ngày nào, ai làm gì, có vấn đề gì.
 - Màn hình rộng từ 1241px: các lựa chọn (ngày, người, tỉ lệ) nằm trong menu bên trái. Màn hình nhỏ hơn: nằm trên đầu nội dung.
+
+## Tab Eisenhower
+- Trục đứng là Priority (High ở trên), trục ngang là Important (High ở bên phải). Bốn ô: Do first, Schedule, Delegate, Later. Việc đã xong không hiện.
+- Kéo thẻ sang ô khác, hoặc bấm cờ (Priority) và sao (Important) trên thẻ. Member chỉ xếp được việc của mình.
+
+## Tab Report
+Mọi người đều xem được. Chọn một người ở menu trái, hoặc bấm tên trên biểu đồ, để xem riêng người đó.
+
+| Biểu đồ | Cách tính |
+| --- | --- |
+| Progress against plan | Kế hoạch: mỗi việc chạy đều từ 0 tới 100% qua các ngày làm việc từ Start tới Due (CP). Thực tế: nối các mốc % trong Daily updates và % hiện tại. Việc dài ngày có trọng số lớn hơn. |
+| Task status | Số việc theo trạng thái. |
+| Workload by person | Số việc chưa xong của từng người, chia theo trạng thái, kèm mức trung bình. |
+| Who is free in the next 3 weeks | Số việc mỗi người có trong từng ngày làm việc sắp tới. Việc trễ hạn vẫn chiếm chỗ, tính từ hôm nay cho phần còn lại. |
+| Daily updates | 10 ngày làm việc gần nhất. Vòng đỏ rỗng: hôm đó có việc đang làm mà không báo cáo. |
+| Overdue and due soon | Việc trễ và việc tới hạn trong 7 ngày. Bấm vào một dòng để mở việc. |
+
+Cuối tuần và ngày lễ trong Settings không tính là ngày làm việc. Công thức nằm ở `js/stats.js`.
 
 ## Chạy thử trên máy
 `python3 -m http.server 8080`, rồi mở http://localhost:8080. Không cần cài thư viện hay build.
