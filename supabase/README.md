@@ -11,7 +11,7 @@ Làm một lần, theo đúng thứ tự. Cần: tài khoản Supabase và tài 
 1. Mở **SQL Editor > New query**, dán toàn bộ `schema.sql`, bấm **Run**. Kết quả phải là "Success".
 2. Tạo query mới, dán `first-admin.sql`, thay email và tên của bạn, bấm **Run**. Bạn là admin đầu tiên.
 
-Khi có bản `schema.sql` mới, chỉ cần dán và chạy lại, dữ liệu đã nhập được giữ nguyên. App nhắc admin bằng dòng "The database needs an update" khi cần chạy lại.
+Khi có bản `schema.sql` mới, chỉ cần dán và chạy lại, dữ liệu đã nhập được giữ nguyên. App nhắc admin bằng dòng "The database needs an update" khi cần chạy lại. Supabase có thể hỏi xác nhận vì trong file có lệnh `drop` và `delete`: các lệnh này chỉ thay hàm, quyền cũ và dọn thông báo cũ, bấm chạy tiếp.
 
 ## 3. Gửi email bằng Gmail
 Không dùng mật khẩu Gmail thường. Google yêu cầu một mật khẩu ứng dụng riêng:
@@ -93,6 +93,9 @@ Admin cũng có thể tự thêm người bằng **Add account**. Người đó 
 | Sửa tên việc, Priority, Important, trạng thái, lý do Blocked, ghi chú, link | tất cả | tất cả | việc của mình |
 | Đổi ngày bắt đầu, Due date (CP); xóa việc | ✔ | ✔ | gửi yêu cầu, Admin hoặc Supervisor duyệt |
 | Giao việc cho người khác | ✔ | ✔ | gửi yêu cầu, người được giao, Supervisor hoặc Admin đồng ý |
+| Thêm, sửa, xóa việc nhỏ | tất cả | tất cả | trong việc của mình; giao cho người khác thì người đó, Supervisor hoặc Admin đồng ý |
+| Đánh dấu xong việc nhỏ | tất cả | tất cả | trong việc của mình, và việc nhỏ được giao cho mình |
+| Library: thêm nhánh, sửa, chuyển, xóa | ✔ | ✔ | gửi đề xuất, Supervisor hoặc Admin duyệt |
 | Duyệt yêu cầu | ✔ | ✔ | chỉ việc được giao cho mình |
 | Tên dự án, danh sách thành viên, ngày nghỉ lễ | ✔ | ✔ | |
 | Cập nhật tiến độ và báo cáo ngày | tất cả | tất cả | việc của mình |
@@ -100,7 +103,9 @@ Admin cũng có thể tự thêm người bằng **Add account**. Người đó 
 
 Đổi quyền: **Settings > Accounts**, bấm Member, Supervisor hoặc Admin ngay trên dòng của người đó. Admin không tự hạ quyền mình được.
 
-Yêu cầu chờ duyệt hiện ở đầu màn hình **Today**, kèm số trên menu. App không gửi email khi có yêu cầu mới.
+Yêu cầu chờ duyệt hiện ở đầu màn hình **Today** (đề xuất tài liệu thì ở **Library**), kèm số trên menu. Người duyệt cũng nhận thông báo ở chuông trong app. App không gửi email khi có yêu cầu mới.
+
+Thông báo do cơ sở dữ liệu tạo và mỗi người chỉ đọc được của mình. Việc quá hạn được kiểm tra mỗi ngày một lần, khi Supervisor hoặc Admin đầu tiên trong ngày mở app.
 
 Quyền được chặn trong cơ sở dữ liệu (`schema.sql`). `js/access.js` chỉ ẩn nút trên màn hình. Đổi quy tắc thì sửa cả hai.
 

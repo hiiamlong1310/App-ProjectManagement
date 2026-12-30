@@ -6,8 +6,8 @@ import { DemoAdapter } from './adapters/demo.js';
 import { FolderAdapter, folderSupported, pickFolder, rememberFolder, recallFolder, forgetFolder } from './adapters/folder.js';
 import { GraphAdapter, signIn } from './adapters/graph.js';
 import { SupabaseAdapter } from './adapters/supabase.js';
-import { toast, message, quick } from './ui.js';
-import { access, canCreate } from './access.js';
+import { toast, message, quick, calm } from './ui.js';
+import { access, canCreate, isManager, hasNew } from './access.js';
 import * as auth from './auth.js';
 import { gate } from './views/login.js';
 import { icon } from './icons.js';
@@ -15,18 +15,22 @@ import * as T from './views/tasks.js';
 import { matrixView, bindMatrix, toggleMark } from './views/matrix.js';
 import { reportView, bindReport, rememberReport } from './views/report.js';
 import * as D from './views/data.js';
-import { pickDay } from './pickers.js';
+import * as L from './views/library.js';
+import { openAdd } from './views/add.js';
+import { showSubs, tick } from './views/subs.js';
+import { updateBell, unread, popups } from './views/bell.js';
+import { pickDay, closeFloat, replace } from './pickers.js';
 import { remember } from './views/drag.js';
 
 // Có cấu hình Supabase thì bắt buộc đăng nhập. Bản offline mở từ ổ đĩa không có mạng nên không dùng.
 const team = !!cfg.supabase?.url && location.protocol !== 'file:';
 document.body.classList.toggle('locked', team);
-const view = document.getElementById('view'), side = document.getElementById('opts'), wide = matchMedia('(min-width:1241px)'), full = matchMedia('(min-width:1680px)'), calm = matchMedia('(prefers-reduced-motion:reduce)');
+const view = document.getElementById('view'), side = document.getElementById('opts'), wide = matchMedia('(min-width:1241px)'), full = matchMedia('(min-width:1680px)');
 const nav = document.getElementById('nav'), conn = document.getElementById('conn'), dlg = document.getElementById('dlg');
-const VIEWS = { today: ['Today', T.todayView], kanban: ['Kanban', T.kanbanView, T.bindKanban], gantt: ['Gantt', T.ganttView, T.bindGantt], matrix: ['Eisenhower', matrixView, bindMatrix], report: ['Report', reportView, bindReport], data: team ? ['Settings', D.teamView] : ['Data', () => D.dataView(cfg)] };
-const NAV_TONE = { today: 'butter', kanban: 'blue', gantt: 'lilac', matrix: 'rose', report: 'mint' };
+const VIEWS = { today: ['Today', T.todayView], kanban: ['Kanban', T.kanbanView, T.bindKanban], gantt: ['Gantt', T.ganttView, T.bindGantt], matrix: ['Eisenhower', matrixView, bindMatrix], report: ['Report', reportView, bindReport], library: ['Library', L.libraryView, L.bindLibrary], data: team ? ['Settings', D.teamView] : ['Data', () => D.dataView(cfg)] };
+const NAV_TONE = { today: 'butter', kanban: 'blue', gantt: 'lilac', matrix: 'rose', report: 'mint', library: 'peach' };
 nav.innerHTML = Object.entries(NAV_TONE).map(([k, tone]) => `<a href="#${k}"><span class="tile t-${tone}">${icon(k)}</span>${VIEWS[k][0]}</a>`).join('') + '<i class="glider" hidden></i>';
-const glider = nav.querySelector('.glider'), todayLink = nav.querySelector('a'), create = document.getElementById('new');
+const glider = nav.querySelector('.glider'), todayLink = nav.querySelector('a'), docsLink = nav.querySelector('[href="#library"]'), create = document.getElementById('new');
 create.querySelector('span').innerHTML = icon('plus'); create.onclick = () => T.newTask();
 conn.querySelector('.tile').innerHTML = icon(team ? 'users' : 'data'); conn.querySelector('b').textContent = VIEWS.data[0];
 const mark = (a, on) => { if (on) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current'); };
@@ -38,12 +42,12 @@ function render() {
   if (!store.adapter) return; // còn ở cổng đăng nhập
   if (busy) { pending = true; return; }
   pending = false;
-  const key = current(), [, draw, bind] = VIEWS[key], same = key === shown;
-  const at = document.activeElement, focus = same && (view.contains(at) || side.contains(at)) ? at.id : '', down = side.scrollTop;
-  const settle = !same ? null : key === 'report' ? rememberReport(view) : ['kanban', 'today', 'matrix'].includes(key) ? remember(view, key === 'matrix') : null;
+  const key = current(), [, draw, bind] = VIEWS[key], same = key === shown; T.ui.tab = key;
+  const at = document.activeElement, focus = same && (view.contains(at) || side.contains(at)) ? at.id : '', typed = focus && at.type === 'search' ? [at.value, at.selectionStart] : null, down = side.scrollTop;
+  const settle = !same ? null : key === 'report' ? rememberReport(view) : key === 'library' ? L.rememberLibrary(view) : ['kanban', 'today', 'matrix'].includes(key) ? remember(view, key === 'matrix') : null;
   const inner = ['#gantt', '.board', '.scroll', ...[...view.querySelectorAll('[data-keep]')].map((e) => `[data-keep=${e.dataset.keep}]`)].map((s) => [s, same ? view.querySelector(s) : null]).map(([s, el]) => [s, el?.scrollLeft, el?.scrollTop]);
   // Mỗi lần vẽ dùng một khung mới để các sự kiện cũ không cộng dồn.
-  const box = document.createElement('div'); box.className = `v-${key}`; box.innerHTML = draw();
+  const box = document.createElement('div'); box.className = `v-${key}${T.isBrief() ? ' brief' : ''}`; box.innerHTML = draw();
   // Đổi tab: màn hình mới trượt nhẹ vào theo đúng chiều của menu.
   if (shown && !same) { const order = Object.keys(VIEWS); box.classList.add('enter'); box.style.setProperty('--from', order.indexOf(key) > order.indexOf(shown) ? '28px' : '-28px'); }
   if (!same) box.classList.add('play'); // vừa mở: biểu đồ và ma trận vẽ từ đầu
@@ -51,12 +55,14 @@ function render() {
   // Màn hình lớn: mọi lựa chọn nằm gọn trong thanh bên trái.
   const opts = wide.matches ? box.querySelector('.options') : null; side.replaceChildren(...(opts ? [opts] : [])); if (same) side.scrollTop = down;
   bind?.(box, setBusy);
-  if (same) { for (const [s, x, y] of inner) { const el = box.querySelector(s); if (el && x !== undefined) { el.scrollLeft = x; el.scrollTop = y; } } if (focus) document.getElementById(focus)?.focus({ preventScroll: true }); } else { if (key === 'gantt') T.scrollToToday(box); if (shown) scrollTo(0, 0); }
+  if (same) { for (const [s, x, y] of inner) { const el = box.querySelector(s); if (el && x !== undefined) { el.scrollLeft = x; el.scrollTop = y; } } if (focus) document.getElementById(focus)?.focus({ preventScroll: true }); } else { closeFloat(); if (key === 'gantt') T.scrollToToday(box); if (shown) scrollTo(0, 0); }
   settle?.(box);
-  shown = key;
+  // Đang gõ ở ô tìm kiếm mà có người khác vừa sửa: giữ nguyên chữ, con trỏ và danh sách kết quả.
+  if (typed?.[0]) { const q = document.getElementById(focus); if (q === document.activeElement) { q.value = typed[0]; q.setSelectionRange(typed[1], typed[1]); q.dispatchEvent(new Event('input')); } }
+  shown = key; replace(); // khung nổi đang mở bám theo nút của nó
   for (const a of nav.querySelectorAll('a')) mark(a, a.hash === `#${key}`);
   glide();
-  document.getElementById('project').textContent = store.project.name; document.title = `${VIEWS[key][0]} | ${store.project.name}`;
+  document.getElementById('project').textContent = store.project.name;
   header();
 }
 // Ô nền của mục đang chọn trượt giữa các mục trong menu.
@@ -68,10 +74,13 @@ function glide() {
   if (first) { glider.getBoundingClientRect(); glider.style.transition = ''; }
 }
 addEventListener('resize', glide);
+function badge(link, n) {
+  let b = link.querySelector('.count'); if (n && !b) { b = document.createElement('b'); b.className = 'count'; link.append(b); }
+  if (b) { if (n) { b.textContent = n; b.setAttribute('aria-label', `, ${n} waiting for your approval`); } else b.remove(); }
+}
 function header(error) {
-  const n = T.toDecide().length; let badge = todayLink.querySelector('.count');
-  if (n && !badge) { badge = document.createElement('b'); badge.className = 'count'; todayLink.append(badge); }
-  if (badge) { if (n) { badge.textContent = n; badge.setAttribute('aria-label', `, ${n} waiting for your approval`); } else badge.remove(); }
+  badge(todayLink, T.toDecide().length); badge(docsLink, L.docsToDecide()); updateBell();
+  document.title = `${unread() ? `(${unread()}) ` : ''}${VIEWS[current()][0]} | ${store.project.name}`;
   create.hidden = !store.adapter || !canCreate();
   conn.className = error ? 'bad' : store.adapter?.kind ?? '';
   mark(conn, current() === 'data');
@@ -91,11 +100,20 @@ async function openFolder(handle) {
 }
 
 const goDay = (day) => { T.ui.day = day; render(); };
+// Mở danh sách việc nhỏ của một công việc: phần vừa mở trượt xuống, không chạy lại ở những lần vẽ sau.
+function unfold(id) {
+  const on = showSubs(id); render(); if (!on || calm()) return;
+  const b = document.getElementById(`sb-${id}`), rows = []; if (b?.matches('.subbar')) rows.push(b.nextElementSibling); else for (let r = b?.closest('.grow')?.nextElementSibling; r?.matches('.gsub'); r = r.nextElementSibling) rows.push(r);
+  for (const r of rows) r?.animate([{ opacity: 0, transform: 'translateY(-6px)' }, { opacity: 1, transform: 'none' }], { duration: 200, easing: 'ease-out' });
+}
 const actions = {
   accept: (d, b) => { b.disabled = true; return T.decide(d, true); }, decline: (d, b) => { b.disabled = true; return T.decide(d, false); }, withdraw: (d, b) => { b.disabled = true; return T.withdraw(d); },
   level: (d) => D.setLevel(d.id, d.n), task: (d) => T.editTask(d.id), update: (d) => T.dailyUpdate(d.id),
-  day: (d) => goDay(addDays(T.ui.day, Number(d.n))), goday: (d) => goDay(d.n), now: () => (current() === 'gantt' ? T.scrollToToday(view, calm.matches ? 'instant' : 'smooth') : goDay(today())),
+  day: (d) => goDay(addDays(T.ui.day, Number(d.n))), goday: (d) => goDay(d.n), now: () => (current() === 'gantt' ? T.scrollToToday(view, calm() ? 'instant' : 'smooth') : goDay(today())),
   pickday: (_, b) => { setBusy(true); pickDay(b, T.ui.day, (day) => { T.ui.day = day; pending = true; }, () => setBusy(false)); },
+  add: (_, b) => openAdd(b), subs: (d) => unfold(d.id),
+  doc: (d) => L.pickDoc(d.id), 'doc-go': (d) => L.goDoc(d.id), 'doc-fold': (d) => L.foldDoc(d.id), 'doc-all': (d) => L.foldAll(!!d.n), 'doc-zoom': (d) => L.zoomDoc(Number(d.n)), 'doc-edit': (d) => L.editDoc(d.id), 'doc-close': () => L.closeDoc(),
+  'doc-decide': (d, b) => { b.parentElement.querySelectorAll('button').forEach((x) => { x.disabled = true; }); return L.decideDocs(d.items, !!d.n); },
   who: (d) => { T.ui.member = d.id; render(); }, focus: (d) => { T.ui.member = T.ui.member === d.id ? '' : d.id; render(); }, mark: (d) => toggleMark(d.id, d.n), everyone: () => { T.ui.everyone = !T.ui.everyone; render(); },
   holiday: (d) => D.editHoliday(d.id), 'holidays-vn': (d) => D.addVietnam(d.n), zoom: (d) => { T.ui.zoom = d.n; shown = null; render(); document.getElementById(`opt-z-${d.n}`)?.focus({ preventScroll: true }); },
   account: (d) => D.editAccount(d.id), approve: (d) => D.approve(d.id), 'send-code': (d) => D.sendCode(d.id), password: () => D.changePassword(), signout: async () => { await auth.signOut(); location.reload(); },
@@ -112,6 +130,9 @@ const actions = {
   },
 };
 const changes = {
+  tick: (_, d, el) => tick(d.id, d.n, el.checked),
+  // Đợi nút gạt trượt xong rồi mới đổi màn hình. Report và Library vẽ lại từ đầu, các tab khác trượt từng thẻ về chỗ mới.
+  brief: (_, __, el) => { T.setBrief(el.checked); setTimeout(() => { if (['report', 'library', 'gantt'].includes(current())) shown = null; render(); document.getElementById('brief')?.focus({ preventScroll: true }); }, calm() ? 0 : 200); },
   'auto-approve': (_, __, el) => D.setAutoApprove(el.checked), status: (v, d) => T.setStatus(d.id, v), me: (v) => { setMe(v); render(); },
   link: (v) => { const p = parseShareLink(v); D.ui.link = p.ok ? p.url : v.trim(); D.saveLink(p.ok ? p.url : ''); render(); },
 };
@@ -127,10 +148,13 @@ store.addEventListener('change', render); store.addEventListener('sync', () => h
 let opened = today();
 async function sync() {
   // App mở qua đêm: đang xem hôm nay thì sang ngày mới vẫn là hôm nay.
-  if (today() !== opened) { if (T.ui.day === opened) T.ui.day = today(); opened = today(); render(); }
-  if (document.hidden || busy || store.adapter?.kind === 'demo') return;
+  if (today() !== opened) { if (T.ui.day === opened) T.ui.day = today(); opened = today(); render(); dayCheck(); }
+  // Tab đang ẩn thì nghỉ. Riêng khi bật thông báo nổi thì vẫn hỏi mỗi phút một lần.
+  if (busy || !store.adapter || store.adapter.kind === 'demo' || (document.hidden && !(popups() && Date.now() - store.lastSync > 55e3))) return;
   try { if (team) await checkAccount(); await store.refresh(); } catch (e) { header(e); }
 }
+// Mỗi ngày một lần, app của Supervisor và Admin nhờ máy chủ tìm việc vừa quá hạn để báo.
+const dayCheck = () => { if (team && isManager() && hasNew()) store.dailyCheck(today()).catch(() => {}); };
 // Admin có thể đổi quyền hoặc khóa tài khoản khi app đang mở, nên cứ 5 phút hỏi lại một lần.
 let checked = Date.now();
 async function checkAccount() {
@@ -149,7 +173,7 @@ async function startTeam() {
   }
   store.me = access.memberId;
   auth.onSignedOut(() => location.reload());
-  document.body.classList.remove('locked');
+  document.body.classList.remove('locked'); dayCheck();
 }
 setInterval(sync, 20000); document.addEventListener('visibilitychange', sync);
 

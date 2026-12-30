@@ -7,7 +7,8 @@ const slide = (el, dx, dy) => { if (!calm() && (Math.abs(dx) > 1 || Math.abs(dy)
 // Sau khi vẽ lại màn hình: thẻ cùng cột trượt về chỗ mới, thẻ vừa sang cột khác thì hiện dần (cột có thanh cuộn nên không bay ngang được).
 // Thanh tiến độ chạy từ số cũ tới số mới, nhãn mới (High priority, Important...) nảy nhẹ ra.
 const ROWS = '.card,.rows li[data-id]';
-const look = (el) => ({ p: el.querySelector('.meter')?.style.getPropertyValue('--p'), marks: [...el.querySelectorAll('.mark')].map((x) => x.textContent) });
+const bar = (el) => (el.matches('.slim') ? el : el.querySelector('.meter')); // thẻ một dòng (Summary) giữ tiến độ ngay trên thẻ
+const look = (el) => ({ p: bar(el)?.style.getPropertyValue('--p'), marks: [...el.querySelectorAll('.mark')].map((x) => x.textContent) });
 // fly: thẻ sang ô khác thì bay từ chỗ cũ tới chỗ mới (Eisenhower, mọi ô cùng nằm trên một màn hình).
 export function remember(root, fly = false) {
   const seen = new Map([...root.querySelectorAll(ROWS)].map((x) => [x.dataset.id, look(x)]));
@@ -16,7 +17,7 @@ export function remember(root, fly = false) {
     if (calm()) return;
     for (const x of next.querySelectorAll(ROWS)) {
       const was = seen.get(x.dataset.id), now = look(x); if (!was) continue;
-      if (was.p !== now.p) x.querySelector('.meter').animate([{ '--p': was.p }, { '--p': now.p }], { duration: 700, easing: EASE });
+      if (was.p !== now.p) bar(x)?.animate([{ '--p': was.p }, { '--p': now.p }], { duration: 700, easing: EASE });
       x.querySelectorAll('.mark').forEach((m) => { if (!was.marks.includes(m.textContent)) m.animate([{ opacity: 0, transform: 'scale(.6)' }, { transform: 'scale(1.08)', offset: .65 }, { opacity: 1, transform: 'none' }], { duration: 380, easing: 'ease-out' }); });
     }
     if (!old.size) return;

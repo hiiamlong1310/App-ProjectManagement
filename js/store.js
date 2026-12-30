@@ -1,5 +1,7 @@
 // Bộ nhớ chung của app: đọc từ nơi lưu, giữ bản sao trong bộ nhớ, báo khi có thay đổi.
-export const COLLECTIONS = ['settings', 'members', 'tasks', 'updates'];
+import { tickSub } from './model.js';
+// library: sơ đồ nhánh tài liệu. notices: thông báo của riêng người đang đăng nhập, chỉ có ở nơi lưu có hàm readNotices.
+export const COLLECTIONS = ['settings', 'members', 'tasks', 'updates', 'library', 'notices'];
 
 export class Store extends EventTarget {
   adapter = null; me = ''; problems = []; lastSync = null;
@@ -12,7 +14,7 @@ export class Store extends EventTarget {
     this.adapter = adapter; this.#apply(loaded);
     this.dispatchEvent(new Event('change'));
   }
-  async #read(adapter) { return Promise.all(COLLECTIONS.map((c) => adapter.list(c))); }
+  async #read(adapter) { return Promise.all(COLLECTIONS.map((c) => (c === 'notices' && !adapter.readNotices ? { records: [], problems: [] } : adapter.list(c)))); }
   #apply(results) {
     this.problems = results.flatMap((r) => r.problems);
     results.forEach((r, i) => { this.#data[COLLECTIONS[i]] = new Map(r.records.map((x) => [x.id, x])); });
@@ -52,14 +54,19 @@ export class Store extends EventTarget {
     this.#data[coll].delete(id);
     this.dispatchEvent(new Event('change'));
   }
-  // Trả lời yêu cầu chờ duyệt: máy chủ tự sửa công việc, app chỉ tải lại phần vừa đổi.
-  async decide(id, kind, ok, at) {
+  // Việc do máy chủ tự sửa bản ghi (duyệt, đánh dấu việc nhỏ, đã đọc thông báo): app chỉ tải lại phần vừa đổi.
+  async #ask(run) {
     this.#writes++;
-    try { await this.adapter.decide(id, kind, ok, at); } finally { this.#writes++; }
+    try { await run(this.adapter); } finally { this.#writes++; }
     await this.#busy?.catch(() => {});
     await this.refresh();
   }
+  decide(id, kind, ok, at) { return this.#ask((a) => a.decide(id, kind, ok, at)); }
+  decideDocs(items, ok) { return this.#ask((a) => a.decideDocs(items, ok)); }
+  readNotices(ids) { return this.#ask((a) => a.readNotices(ids)); }
+  dailyCheck(day) { return this.#ask((a) => a.dailyCheck(day)); }
+  tick(id, sub, done) { return this.adapter.tick ? this.#ask((a) => a.tick(id, sub, done)) : this.save('tasks', tickSub(this.get('tasks', id), sub, done, this.me, new Date().toISOString())); }
   get project() { return { id: 'project', name: 'New project', ...this.get('settings', 'project') }; }
-  export() { return Object.fromEntries(COLLECTIONS.map((c) => [c, this.all(c)])); }
+  export() { return Object.fromEntries(COLLECTIONS.filter((c) => c !== 'notices').map((c) => [c, this.all(c)])); }
 }
 export const store = new Store();

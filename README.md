@@ -1,6 +1,6 @@
 # Quản lý dự án
 
-Web app tĩnh: tiến độ hàng ngày của từng người, Kanban, Gantt, ma trận Eisenhower và báo cáo bằng biểu đồ.
+Web app tĩnh: tiến độ hàng ngày của từng người, Kanban, Gantt, ma trận Eisenhower, báo cáo bằng biểu đồ và thư viện tài liệu dạng sơ đồ nhánh.
 Giao diện app dùng tiếng Anh. Mã nguồn không chứa dữ liệu. Dữ liệu nằm trong Supabase của nhóm, hoặc trong thư mục SharePoint nếu không dùng Supabase.
 
 ## Giao diện
@@ -10,7 +10,27 @@ Màu pastel khai báo ở đầu `css/app.css` (mỗi tông có 3 mức: nền, 
 Tên, Assignee, Start date, Due date (CP), Priority (Normal, High), Important (Low, High), tiến độ, trạng thái, lý do khi Blocked, link và ghi chú.
 - Dán link vào thì app đọc địa chỉ và hiện loại file (Excel, PDF, PowerPoint...). App không mở file. Link rút gọn không có dấu hiệu nào thì hiện là Web page.
 - Thanh tiến độ càng cao màu càng đậm. Hoạt ảnh tự tắt khi máy bật chế độ giảm chuyển động.
-- Các ô nhập riêng (gợi ý tên, lịch, ô link, thanh tiến độ) nằm ở `js/pickers.js`.
+- Các ô nhập riêng (gợi ý tên, lịch, ô link, thanh tiến độ, việc nhỏ) nằm ở `js/pickers.js`.
+
+### Việc nhỏ (sub task)
+- Mỗi việc nhỏ có ô đánh dấu, người làm và hạn riêng. Không chọn người hoặc hạn thì theo việc chính.
+- Có việc nhỏ thì % của việc chính tự tính: số việc nhỏ đã xong chia cho tổng số. Xong hết thì việc chính thành Done.
+- Việc nhỏ giao cho người khác hiện trong phần của người đó ở Today, và tính vào khối lượng việc của họ ở Report.
+- Việc nhỏ lưu ngay trong bản ghi của việc chính (`subs`), không thành bản ghi riêng.
+
+## Nút (+)
+Gõ tên rồi Enter, khung vẫn mở để thêm tiếp. **More options** mở form đầy đủ với những gì đã chọn.
+
+| Chỗ bấm | Việc mới nhận sẵn |
+| --- | --- |
+| Cột Kanban | Trạng thái của cột |
+| Ô Eisenhower | Priority và Important của ô |
+| Tên người ở Today, Gantt, Report | Người đó. Ở Today còn lấy ngày đang xem làm Start date |
+| Một công việc | Người, ngày, Priority, Important của việc đó. Chọn **Sub task** để thêm việc nhỏ vào chính việc đó |
+| Một ô trong Library | Nhánh mới nằm dưới ô đó. Dán link thì tên lấy theo tên file |
+
+## Nút gạt Summary
+Mỗi tab nhớ riêng, trên từng máy. Bật lên thì mỗi việc còn một dòng gồm người, tên, hạn và %. Report còn một bảng, mỗi người một dòng. Library còn tên các ô.
 
 ## Ngày và ngày nghỉ lễ
 - Tuần bắt đầu từ thứ Hai. Gantt ở chế độ Week ghi số tuần theo ISO 8601: tuần 1 là tuần có thứ Năm đầu tiên của năm.
@@ -37,6 +57,20 @@ Mọi người đều xem được. Chọn một người ở menu trái, hoặc
 
 Cuối tuần và ngày lễ trong Settings không tính là ngày làm việc. Công thức nằm ở `js/stats.js`.
 
+## Tab Library
+- Mỗi ô là một tài liệu hoặc một nhánh: tên, link, mô tả. Bấm vào ô để xem và mở file, bấm (+) để thêm nhánh, bấm số ở mép phải để mở hoặc thu gọn.
+- Tìm nhanh: bấm phím `/` rồi gõ. Tìm theo tên, tên file, mô tả và nhánh cha, không phân biệt dấu. Khi gõ trong ô link của một công việc, app cũng gợi ý tài liệu trong Library.
+- Di chuyển: kéo nền, cuộn chuột, Ctrl + cuộn để phóng to thu nhỏ. Bàn phím: mũi tên để đi giữa các ô, `+` và `-` để phóng.
+- Admin và Supervisor sửa là có hiệu lực ngay. Mọi thay đổi của Member (thêm, sửa, chuyển, xóa) chờ Supervisor hoặc Admin duyệt; trong lúc chờ, mọi người vẫn thấy bản cũ.
+
+## Thông báo
+Chỉ có khi dùng Supabase, vì cần biết ai đang đăng nhập. Mỗi tài khoản có danh sách riêng, đã đọc ở máy này thì máy khác cũng thành đã đọc. Không ai xem được thông báo của người khác.
+- **Việc của mình:** được giao việc hoặc việc nhỏ; người khác đổi ngày, Priority, Important, hoặc xóa việc của mình.
+- **Phê duyệt:** có yêu cầu chờ mình duyệt; yêu cầu của mình được duyệt hay bị từ chối.
+- **Vấn đề của nhóm** (Supervisor, Admin): việc bị Blocked, quá hạn, vừa hoàn thành.
+
+Thông báo đã đọc tự xóa sau 14 ngày, chưa đọc thì sau 45 ngày. **Pop-ups on this computer** trong bảng thông báo bật thông báo nổi của Windows: chỉ hiện khi app đang mở trong một tab, kể cả khi đang làm việc ở cửa sổ khác.
+
 ## Chạy thử trên máy
 `python3 -m http.server 8080`, rồi mở http://localhost:8080. Không cần cài thư viện hay build.
 Kiểm tra tự động: `npm test`.
@@ -46,7 +80,7 @@ Settings > Pages > Deploy from a branch > `main` / root. Repo private cần gói
 Trang Pages ai có địa chỉ cũng mở được, nhưng chỉ thấy dữ liệu mẫu hoặc cổng đăng nhập.
 
 ## Đăng nhập và cơ sở dữ liệu Supabase
-Điền `supabase.url` và `supabase.key` trong `config.js` thì app bắt buộc đăng nhập. Ai cũng tự đăng ký được, admin duyệt rồi mới xem được dữ liệu. App phân quyền Admin, Supervisor, Member và dùng chung một cơ sở dữ liệu. Member tạo được việc mới; đổi ngày, xóa hoặc giao cho người khác thì phải được duyệt. Để trống thì app chạy như cũ với dữ liệu mẫu hoặc thư mục trên máy.
+Điền `supabase.url` và `supabase.key` trong `config.js` thì app bắt buộc đăng nhập. Ai cũng tự đăng ký được, admin duyệt rồi mới xem được dữ liệu. App phân quyền Admin, Supervisor, Member và dùng chung một cơ sở dữ liệu. Member tạo được việc mới; đổi ngày, xóa, giao cho người khác hoặc sửa Library thì phải được duyệt. Để trống thì app chạy như cũ với dữ liệu mẫu hoặc thư mục trên máy.
 Cách cài đặt từng bước: [supabase/README.md](supabase/README.md). File đính kèm được lưu dưới dạng link trong công việc và báo cáo ngày.
 
 ## Hai cách kết nối dữ liệu khi không dùng Supabase
@@ -56,6 +90,6 @@ Cách cài đặt từng bước: [supabase/README.md](supabase/README.md). File
 Chỉ có link thì chưa đủ để đọc ghi: Microsoft Graph luôn yêu cầu đăng nhập với OneDrive for Business và SharePoint.
 
 ## Dữ liệu được lưu thế nào
-Mỗi bản ghi là một file JSON: `tasks/`, `updates/`, `members/`, `settings/`.
+Mỗi bản ghi là một file JSON: `tasks/`, `updates/`, `members/`, `settings/`, `library/`.
 App tự đọc lại mỗi 20 giây và báo khi có người vừa sửa cùng mục. Nếu hai máy sửa cùng mục trước khi OneDrive đồng bộ kịp, OneDrive có thể tạo bản sao file, và app sẽ báo trong mục Data.
 Khi không dùng Supabase, "Who are you?" chỉ để ghi tên, không phải đăng nhập. Ai có quyền sửa thư mục đều sửa được mọi mục.

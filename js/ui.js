@@ -1,13 +1,22 @@
-import { esc, num, clamp, splitLinks, safeLink } from './util.js';
+import { esc, num, clamp, splitLinks, safeLink, dm, newId, today } from './util.js';
 import { store } from './store.js';
 import { icon } from './icons.js';
-import { closeFloat, suggest, dateRange, linkBoxes, fileBox, progressBar, blockedSwitch, personPick, duo } from './pickers.js';
+import { canCreate, isManager } from './access.js';
+import { closeFloat, suggest, dateRange, linkBoxes, fileBox, progressBar, blockedSwitch, personPick, duo, subRows, tickRows } from './pickers.js';
+import { subsOf, newSub } from './model.js';
 
 const $ = (id) => document.getElementById(id);
 let toastTimer;
 export function toast(text) { const t = $('toast'); t.textContent = text; t.className = 'on'; clearTimeout(toastTimer); toastTimer = setTimeout(() => { t.className = ''; }, 3500); }
 export const options = (list, cur) => list.map(([v, l]) => `<option value="${esc(v)}"${String(v) === String(cur ?? '') ? ' selected' : ''}>${esc(l)}</option>`).join('');
 export const people = (blank = 'Unassigned') => [['', blank], ...store.all('members').sort((a, b) => a.name.localeCompare(b.name, 'vi')).map((m) => [m.id, m.name])];
+
+export const calm = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
+// Cuộn tới rồi nháy viền, để chỉ ra thứ vừa thêm hoặc vừa tìm thấy.
+export function flash(el, block = 'nearest') {
+  if (!el) return; el.scrollIntoView({ block, inline: block });
+  if (!calm()) el.animate([{ boxShadow: '0 0 0 4px var(--ring)' }, { boxShadow: '0 0 0 4px var(--ring)', offset: .35 }, { boxShadow: '0 0 0 4px transparent' }], { duration: 1300, easing: 'ease-out' });
+}
 
 // Các mảnh giao diện dùng chung. tone là một lớp màu trong app.css (t-blue, doing, stop...).
 export const pill = (tone, label, ic = '') => `<span class="pill ${esc(tone)}">${ic && icon(ic)}${esc(label)}</span>`;
@@ -21,6 +30,17 @@ export const avatar = (m, small = false) => { const [tone, letter] = face(m); re
 export const linkList = (links) => { const ok = (Array.isArray(links) ? links : []).map(safeLink).filter(Boolean); return ok.length ? `<span class="links">${ok.map((u) => fileBox(u)).join('')}</span>` : ''; };
 export const linkProblem = (text) => (splitLinks(text).every(safeLink) ? '' : 'Each link must start with https:// or http://');
 
+// Nút (+) thêm nhanh. kind: loại nơi đặt nút, id: cột, ô, người, công việc hoặc nhánh được bấm (xem views/add.js). key: để mã không trùng khi một người hiện ở hai biểu đồ.
+export const plus = (kind, id, label, key = kind) => (canCreate() && (id || kind !== 'who' || isManager()) ? `<button type="button" id="add-${key}-${esc(id || 'none')}" class="plus" data-act="add" data-kind="${kind}" data-id="${esc(id)}" aria-haspopup="dialog" aria-label="${esc(label)}" title="${esc(label)}">${icon('plus')}</button>` : '');
+// Ảnh chữ cái của một người, tên đủ nằm trong chú thích và cho trình đọc màn hình.
+export const faceOf = (m, none = 'Unassigned') => `<span class="fa" title="${esc(m?.name ?? none)}">${avatar(m, true)}<span class="sr">${esc(m?.name ?? none)}</span></span>`;
+// Một việc nhỏ: ô đánh dấu kèm tên, rồi hạn riêng và người giữ (nếu khác người phụ trách). to: người đang được xin giao mà chưa trả lời.
+export const tickLabel = (s, attr) => `<label class="tick"><input type="checkbox" ${attr}><span>${esc(s.title)}</span></label>`;
+export function subNote(s, owner, to) {
+  const m = s.memberId && s.memberId !== owner ? store.get('members', s.memberId) : null, late = !s.done && s.end && s.end < today();
+  return m || s.end || to ? `<span class="subnote">${s.end ? `<small class="${late ? 'late' : ''}"><span class="sr">${late ? 'Overdue since ' : 'Due '}</span>${dm(s.end)}</small>` : ''}${to ? `<span class="fa wait" title="Waiting for ${esc(store.get('members', to)?.name ?? 'approval')}">${icon('clock')}<span class="sr">Waiting for approval</span></span>` : m ? faceOf(m) : ''}</span>` : '';
+}
+
 /* Các ô riêng của form công việc; phần tương tác ở pickers.js. */
 const wrap = (f, body, cls = '', attr = '') => `<div class="fld${cls && ` ${cls}`}${f.half ? ' half' : ''}"${attr}><span class="lab" id="l-${f.name}">${esc(f.label)}</span>${body}</div>`;
 const KIT = {
@@ -30,7 +50,10 @@ const KIT = {
   duo: [(f) => wrap(f, `<div class="duo t-${f.tone}">${f.options.map(([v, l], i) => `<label><input type="radio" name="${f.name}" value="${v}"${v === f.value ? ' checked' : ''}><span>${i ? icon(f.icon) : ''}${esc(l)}</span></label>`).join('')}</div>`, '', ` role="radiogroup" aria-labelledby="l-${f.name}"`), duo],
   progress: [(f) => `<div class="fld prog"><label class="lab" for="f-${f.name}">${esc(f.label)}</label><output>${num(f.value)}%</output><div class="rail"><span><i></i></span><input type="range" id="f-${f.name}" name="${f.name}" min="0" max="100" step="5" value="${num(f.value)}"></div><div class="marks">${[0, 25, 50, 75, 100].map((v) => `<button type="button" tabindex="-1" style="--at:${v}" data-v="${v}" aria-label="Set progress to ${v}%">${v}%</button>`).join('')}</div></div>`, progressBar],
   blocked: [(f) => `<div class="fld stuckbox t-peach"><label class="sw"><input type="checkbox" role="switch" id="f-blocked" name="blocked"${f.value ? ' checked' : ''}><i aria-hidden="true"></i><span>${icon('alert')}Blocked, needs help</span></label><small hidden>A task at 100% is done, so it cannot be blocked.</small>${f.why ? `<div class="reveal"><div><label><span>What is blocking it? (optional)</span><input id="f-blocker" name="blocker" value="${esc(f.reason)}" maxlength="300" placeholder="For example: waiting for parts" autocomplete="off"></label></div></div>` : ''}</div>`, (box, f) => blockedSwitch(box, f.elements.progress)],
-  links: [(f) => `<div class="fld linkbox"><label class="lab" for="f-link">${esc(f.label)}</label><input type="hidden" name="${f.name}" value="${esc((f.value ?? []).join('\n'))}"><div class="files"><input class="entry" id="f-link" inputmode="url" autocomplete="off" aria-describedby="h-link"></div><p class="tip" id="h-link" role="alert" hidden>This is not a link. Paste an address that starts with https://</p></div>`, linkBoxes],
+  // Việc nhỏ. people: [mã, tên, ảnh]; asks: yêu cầu giao việc đang chờ; ask: người dùng phải xin mới giao được cho người khác.
+  subs: [(f) => `<div class="fld subbox" role="group" aria-labelledby="l-subs"><span class="lab" id="l-subs">${esc(f.label)}<output></output></span><input type="hidden" name="subs"><ul hidden></ul><div class="subadd">${icon('plus')}<input class="entry" id="f-sub" maxlength="200" placeholder="Add a sub task, then press Enter" autocomplete="off" aria-label="Add a sub task"></div><p class="tip" hidden>${esc(f.hint ?? '')}</p></div>`, (box, form, f) => subRows(box, form, { ...f, value: subsOf(f), make: (title) => newSub(newId('s'), title) })],
+  ticks: [(f) => `<div class="fld tickbox" role="group" aria-labelledby="l-${f.name}"><span class="lab" id="l-${f.name}">${esc(f.label)}<output></output></span><input type="hidden" name="${f.name}"><ul class="subs">${subsOf(f).map((s) => `<li>${tickLabel(s, `value="${esc(s.id)}"${f.on(s) ? ' checked' : ''}`)}${subNote(s, f.owner)}</li>`).join('')}</ul></div>`, tickRows],
+  links: [(f) => `<div class="fld linkbox"><label class="lab" for="f-link">${esc(f.label)}</label><input type="hidden" name="${f.name}" value="${esc((f.value ?? []).join('\n'))}"><div class="files"><input class="entry" id="f-link" inputmode="url" autocomplete="off" aria-describedby="h-link"></div><p class="tip" id="h-link" role="alert" hidden>This is not a link. Paste an address that starts with https://${f.find ? ', or choose a document from the list' : ''}</p></div>`, linkBoxes],
 };
 function field(f) {
   if (f.fixed !== undefined) return wrap(f, `<div class="fixed">${f.fixed}</div>`);
@@ -53,7 +76,7 @@ export function form({ title, fields, onSave, onDelete, saveLabel = 'Save', done
     <footer>${onDelete ? `<button type="button" class="danger" data-del>${esc(del[0])}</button>` : ''}<button type="button" data-close>${onSave ? esc(cancel) : 'Close'}</button>${onSave ? `<button class="primary">${esc(saveLabel)}</button>` : ''}</footer></form>`;
   const f = dlg.querySelector('form'), err = f.querySelector('.err');
   fields.forEach((x) => { if (x.names) suggest(f.elements[x.name], x.names); });
-  for (const [type, cls] of [['person', '.whos'], ['dates', '.dates'], ['duo', '.duo'], ['progress', '.prog'], ['blocked', '.stuckbox'], ['links', '.linkbox']]) f.querySelectorAll(cls).forEach((box) => KIT[type][1](box, f));
+  for (const [type, cls] of [['person', '.whos'], ['dates', '.dates'], ['duo', '.duo'], ['progress', '.prog'], ['blocked', '.stuckbox'], ['links', '.linkbox'], ['subs', '.subbox'], ['ticks', '.tickbox']]) f.querySelectorAll(cls).forEach((box) => KIT[type][1](box, f, fields.find((x) => x.type === type)));
   const run = async (fn, done) => {
     err.textContent = ''; const btns = [...f.querySelectorAll('footer button')]; btns.forEach((b) => { b.disabled = true; });
     try { await fn(); dlg.close(); if (done) toast(done); } catch (e) {

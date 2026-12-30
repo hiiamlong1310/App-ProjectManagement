@@ -1,6 +1,7 @@
 // Tính số liệu cho tab Report. Không đụng tới giao diện để dễ kiểm tra.
 import { addDays, diffDays, isDate, isWeekend, iso, num, clamp } from './util.js';
 import { holidayOn } from './holidays.js';
+import { subsOf } from './model.js';
 
 const pct = (v) => clamp(num(v), 0, 100);
 const real = (t) => isDate(t.start) && isDate(t.end) && t.start <= t.end;
@@ -43,10 +44,13 @@ export function curve(tasks, ups, off, now) {
 }
 export const split = (tasks) => { const n = { done: 0, doing: 0, blocked: 0, todo: 0 }; for (const t of tasks) if (t.status in n) n[t.status]++; return n; };
 
+// Việc nhỏ giao cho người khác được tính là một việc của người đó: bắt đầu cùng công việc, tới hạn riêng của nó (hoặc hạn của công việc). ref: công việc chứa nó.
+export const expand = (tasks) => tasks.flatMap((t) => [t, ...subsOf(t).filter((s) => s.memberId && s.memberId !== t.memberId).map((s) => { const end = s.end || t.end; return { id: `${t.id}.${s.id}`, ref: t.id, title: s.title, memberId: s.memberId, start: t.start < end ? t.start : end, end, status: s.done || t.status === 'done' ? 'done' : t.status === 'todo' ? 'todo' : 'doing', progress: s.done ? 100 : 0 }; })]);
+
 const ownerOf = (t, members) => (members.some((m) => m.id === t.memberId) ? t.memberId : '');
 // Số việc đang mở của từng người, nhiều nhất trước. Việc chưa giao nằm cuối.
 export function load(tasks, members, now) {
-  const row = (id, m) => { const list = tasks.filter((t) => isOpen(t) && ownerOf(t, members) === id), n = split(list); return { id, m, ...n, total: list.length, late: list.filter((t) => isDate(t.end) && t.end < now).length }; };
+  const row = (id, m) => { const list = tasks.filter((t) => isOpen(t) && ownerOf(t, members) === id), n = split(list); return { id, m, ...n, total: list.length, subs: list.filter((t) => t.ref).length, late: list.filter((t) => isDate(t.end) && t.end < now).length }; };
   const none = row('', null);
   return [...members.map((m) => row(m.id, m)).sort((a, b) => b.total - a.total || a.m.name.localeCompare(b.m.name, 'vi')), ...(none.total ? [none] : [])];
 }

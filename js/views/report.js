@@ -3,10 +3,10 @@ import { esc, today, addDays, diffDays, dm, dmy, weekday, weekNo, monday, clamp 
 import { store } from '../store.js';
 import { holidays } from '../holidays.js';
 import { STATUSES, nameOf } from '../model.js';
-import { avatar, pill } from '../ui.js';
+import { avatar, pill, plus } from '../ui.js';
 import { icon } from '../icons.js';
-import { curve, split, load, busy, deadlines, habit, isOpen } from '../stats.js';
-import { head, peopleGroup, chosen, short, ui } from './tasks.js';
+import { curve, split, load, busy, deadlines, habit, expand, isOpen } from '../stats.js';
+import { head, peopleGroup, chosen, short, ui, isBrief } from './tasks.js';
 
 const ORDER = ['done', 'doing', 'blocked', 'todo'], count = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
 const names = (list, max = 3) => (list.length > max ? `${list.slice(0, max - 1).join(', ')} and ${list.length - max + 1} more` : list.length > 1 ? `${list.slice(0, -1).join(', ')} and ${list.at(-1)}` : list[0] ?? '');
@@ -16,6 +16,7 @@ const panel = (name, title, say, body) => `<section class="chart c-${name}"><h3>
 const none = (text, ic = 'check') => `<p class="calm">${icon(ic)}${text}</p>`;
 const dim = (id) => (ui.member && ui.member !== id ? ' dim' : '');
 const person = (m, info = '') => `<button class="name" data-act="focus" data-id="${esc(m.id)}" aria-pressed="${ui.member === m.id}" title="${esc(m.name)}" aria-label="${esc(m.name)}${info ? `, ${esc(info)}` : ''}. Show only this person">${avatar(m, true)}<span>${esc(short(m.name))}</span></button>`;
+const who = (m, key, info) => `<span class="whois">${person(m, info)}${plus('who', m.id, `Add a task for ${m.name}`, key)}</span>`;
 
 /* 1. Kế hoạch và thực tế */
 function planChart(c) {
@@ -46,8 +47,8 @@ function loadChart(rows) {
   if (!people.length) return panel('load', 'Workload by person', '', none('No members yet', 'users'));
   const by = (n) => people.filter((r) => r.total === n).map((r) => esc(short(r.m.name)));
   const say = !most ? 'Nobody has an open task.' : most === least ? 'Work is spread evenly.' : `Most open tasks: <b>${names(by(most), 2)}</b>. Fewest: <b>${names(by(least), 2)}</b>.`;
-  const row = (r, i) => { const info = r.total ? [...['doing', 'blocked', 'todo'].filter((k) => r[k]).map((k) => `${r[k]} ${nameOf(STATUSES, k).toLowerCase()}`), r.late ? `${r.late} overdue` : ''].filter(Boolean) : [], id = r.id || 'none';
-    return `<li class="${r.m ? dim(r.id).trim() : ui.member ? 'dim' : ''}" style="--i:${i}">${r.m ? person(r.m, [count(r.total, 'open task'), ...info].join(', ')) : `<span class="name">${avatar(null, true)}<span>Unassigned</span></span>`}<div class="track"${tip(count(r.total, 'open task'), ...info)}><div class="stack">${['doing', 'blocked', 'todo'].map((k) => `<i class="s-${k}" data-k="load-${esc(id)}-${k}" style="--v:${((r[k] / max) * 100).toFixed(2)}"></i>`).join('')}<b>${r.total}</b></div></div></li>`; };
+  const row = (r, i) => { const info = r.total ? [...['doing', 'blocked', 'todo'].filter((k) => r[k]).map((k) => `${r[k]} ${nameOf(STATUSES, k).toLowerCase()}`), r.late ? `${r.late} overdue` : '', r.subs ? `Including ${count(r.subs, 'sub task')} from others` : ''].filter(Boolean) : [], id = r.id || 'none';
+    return `<li class="${r.m ? dim(r.id).trim() : ui.member ? 'dim' : ''}" style="--i:${i}">${r.m ? who(r.m, 'load', [count(r.total, 'open task'), ...info].join(', ')) : `<span class="name">${avatar(null, true)}<span>Unassigned</span></span>`}<div class="track"${tip(count(r.total, 'open task'), ...info)}><div class="stack">${['doing', 'blocked', 'todo'].map((k) => `<i class="s-${k}" data-k="load-${esc(id)}-${k}" style="--v:${((r[k] / max) * 100).toFixed(2)}"></i>`).join('')}<b>${r.total}</b></div></div></li>`; };
   return panel('load', 'Workload by person', say, `<ul class="bars">${rows.map(row).join('')}${most > least ? `<li class="mean" aria-hidden="true"><span></span><div class="track"><u style="--v:${((mean / max) * 100).toFixed(2)}"><small>Average ${Number(mean.toFixed(1))}</small></u></div></li>` : ''}</ul>
   <p class="key">${['doing', 'blocked', 'todo'].map((k) => `<span><i class="s-${k}"></i>${nameOf(STATUSES, k)}</span>`).join('')}</p>`);
 }
@@ -60,7 +61,7 @@ function busyChart({ days, rows }) {
   const weeks = []; for (const d of days) { const k = monday(d); if (weeks.at(-1)?.k === k) weeks.at(-1).n++; else weeks.push({ k, n: 1 }); }
   const starts = new Set(weeks.map((w) => days.find((d) => monday(d) === w.k)));
   return panel('busy', title, !sum.some((x) => x.n) ? 'Everyone is free.' : free.length === rows.length ? 'Everyone has the same amount of planned work.' : `<b>${names(free)}</b> ${free.length > 1 ? 'have' : 'has'} the most room for new work.`, `<table class="heat"><thead><tr aria-hidden="true"><td></td>${weeks.map((w) => `<th colspan="${w.n}">${w.n > 1 ? `W${weekNo(w.k)}` : ''}</th>`).join('')}</tr><tr><td></td>${days.map((d) => `<th scope="col" class="${starts.has(d) ? 'wk' : ''}${d === today() ? ' now' : ''}"><small>${weekday(d).slice(0, 2)}</small>${Number(d.slice(8))}</th>`).join('')}</tr></thead>
-  <tbody>${rows.map((r, i) => `<tr class="${dim(r.m.id).trim()}"><th scope="row">${person(r.m)}</th>${r.cells.map((c, j) => `<td class="${starts.has(days[j]) ? 'wk' : ''}"><i class="h${step(c.length)}" style="--i:${i + j}"${tip(c.length ? count(c.length, 'task') : 'Free', `${r.m.name}, ${weekday(days[j])} ${dm(days[j])}`, ...c.slice(0, 5).map((t) => `– ${t.title}`), c.length > 5 ? `and ${c.length - 5} more` : '')}><span class="sr">${c.length}</span></i></td>`).join('')}</tr>`).join('')}</tbody></table>
+  <tbody>${rows.map((r, i) => `<tr class="${dim(r.m.id).trim()}"><th scope="row">${who(r.m, 'busy')}</th>${r.cells.map((c, j) => `<td class="${starts.has(days[j]) ? 'wk' : ''}"><i class="h${step(c.length)}" style="--i:${i + j}"${tip(c.length ? count(c.length, 'task') : 'Free', `${r.m.name}, ${weekday(days[j])} ${dm(days[j])}`, ...c.slice(0, 5).map((t) => `– ${t.title}`), c.length > 5 ? `and ${c.length - 5} more` : '')}><span class="sr">${c.length}</span></i></td>`).join('')}</tr>`).join('')}</tbody></table>
   <p class="key scale"><span>Free</span>${[0, 1, 2, 3, 4].map((n) => `<i class="h${n}"></i>`).join('')}<span>4+ tasks a day</span></p>`);
 }
 /* 5. Hạn: đã trễ và sắp tới */
@@ -69,8 +70,8 @@ function dueChart(list) {
   const late = list.filter((x) => x.n < 0), soon = list.length - late.length, shown = list.slice(0, ROWS); if (!list.length) return panel('due', 'Overdue and due soon', '', none('Nothing is due in the next 7 days'));
   const left = Math.max(0, ...shown.map((x) => -x.n)), right = Math.max(late.length === shown.length ? 0 : 3, ...shown.map((x) => x.n)), all = left + right || 1;
   const say = `${late.length ? `<b>${late.length} overdue</b>` : 'Nothing overdue'}, ${soon} due in the next 7 days.`;
-  const row = ({ t, n }, i) => { const m = store.get('members', t.memberId), who = m?.name ?? 'Unassigned', text = n < 0 ? `${count(-n, 'day')} late` : n ? `${count(n, 'day')} left` : 'Due today';
-    return `<li style="--i:${i}"><button class="name" data-act="task" data-id="${esc(t.id)}" aria-label="${esc(`${t.title}, ${who}, ${text}`)}"${tip(text, t.title, `${who}, ${Math.round(clamp(Number(t.progress) || 0, 0, 100))}% done`)}>${avatar(m, true)}<span>${esc(t.title)}</span></button><div class="track"${tip(text, t.title, who)}><i class="${n < 0 ? 'late' : 'soon'}" data-k="due-${esc(t.id)}" style="--v:${((Math.abs(n) / all) * 100).toFixed(2)}"><b>${Math.abs(n)}</b></i></div></li>`; };
+  const row = ({ t, n }, i) => { const m = store.get('members', t.memberId), by = m?.name ?? 'Unassigned', text = n < 0 ? `${count(-n, 'day')} late` : n ? `${count(n, 'day')} left` : 'Due today';
+    return `<li style="--i:${i}"><button class="name" data-act="task" data-id="${esc(t.ref ?? t.id)}" aria-label="${esc(`${t.title}, ${by}, ${text}`)}"${tip(text, t.title, `${by}, ${Math.round(clamp(Number(t.progress) || 0, 0, 100))}% done`)}>${avatar(m, true)}<span>${esc(t.title)}</span></button><div class="track"${tip(text, t.title, by)}><i class="${n < 0 ? 'late' : 'soon'}" data-k="due-${esc(t.id)}" style="--v:${((Math.abs(n) / all) * 100).toFixed(2)}"><b>${Math.abs(n)}</b></i></div></li>`; };
   return panel('due', 'Overdue and due soon', say, `<ul class="bars due" style="--z:${((left / all) * 100).toFixed(2)}"><li class="zero" aria-hidden="true"><span></span><div class="track"><u><small>Today</small></u></div></li>${shown.map(row).join('')}</ul>
   <p class="key">${late.length ? '<span><i class="late"></i>Days late</span>' : ''}<span><i class="soon"></i>Days left</span>${list.length > ROWS ? `<span>${list.length - ROWS} more on Kanban</span>` : ''}</p>`);
 }
@@ -82,10 +83,30 @@ function habitChart({ days, rows }) {
   <tbody>${rows.map((r, i) => `<tr class="${dim(r.m.id).trim()}"><th scope="row">${person(r.m)}</th>${r.cells.map((c, j) => { const text = c.state === 'yes' ? count(c.k, 'task') + ' updated' : c.state === 'no' ? 'No update' : 'Nothing to report'; return `<td><i class="u${c.state || 'x'}" style="--i:${i + j}"${tip(text, `${r.m.name}, ${weekday(days[j])} ${dm(days[j])}`)}><span class="sr">${text}</span></i></td>`; }).join('')}</tr>`).join('')}</tbody></table>
   <p class="key"><span><i class="uyes"></i>Updated</span><span><i class="uno"></i>No update</span></p>`);
 }
+const three = (n) => (n > 2 ? 4 : n); // bảng tóm tắt chỉ cần 3 mức, đủ đậm để đọc được số bên trong
+/* Summary: cả nhóm trong một bảng, mỗi người một dòng. Bên trên là % chung và trạng thái của các công việc. */
+function glance(c, n, rows, plan, today_) {
+  const total = ORDER.reduce((s, k) => s + n[k], 0), max = Math.max(1, ...rows.map((r) => r.total)), gap = c ? c.done - c.plan : 0;
+  const top = `<section class="chart sumtop"><div class="hero"><b data-count="${c?.done ?? 0}">${c?.done ?? 0}%</b><span>done, plan ${c?.plan ?? 0}%</span>${gap < -2 ? pill('t-rose', `${count(-gap, 'point')} behind plan`, 'alert') : pill('t-mint', gap > 2 ? `${count(gap, 'point')} ahead of plan` : 'On plan', 'check')}</div>
+  <div class="stack whole" role="img" aria-label="${ORDER.map((k) => `${n[k]} ${nameOf(STATUSES, k)}`).join(', ')}">${ORDER.map((k) => `<i class="s-${k}" data-k="sum-${k}" style="--v:${((n[k] / (total || 1)) * 100).toFixed(2)}"${tip(count(n[k], 'task'), nameOf(STATUSES, k))}></i>`).join('')}</div>
+  <p class="key">${ORDER.map((k) => `<span><i class="s-${k}"></i>${nameOf(STATUSES, k)} <b>${n[k]}</b></span>`).join('')}</p></section>`;
+  const row = (r, i) => { const next = plan.rows.find((x) => x.m.id === r.id)?.cells ?? [], said = today_.get(r.id), id = r.id || 'none';
+    return `<tr class="${r.m ? dim(r.id).trim() : ui.member ? 'dim' : ''}"><th scope="row">${r.m ? who(r.m, 'sum') : `<span class="name">${avatar(null, true)}<span>Unassigned</span></span>`}</th>
+    <td><div class="track"${tip(count(r.total, 'open task'), ...['doing', 'blocked', 'todo'].filter((k) => r[k]).map((k) => `${r[k]} ${nameOf(STATUSES, k).toLowerCase()}`))}><div class="stack" style="--i:${i}">${['doing', 'blocked', 'todo'].map((k) => `<i class="s-${k}" data-k="load-${esc(id)}-${k}" style="--v:${((r[k] / max) * 100).toFixed(2)}"></i>`).join('')}<b>${r.total}</b></div></div></td>
+    <td class="mid">${r.late ? pill('t-rose', String(r.late), 'clock') : '<span class="muted">0</span>'}</td>
+    ${plan.days.map((d, j) => `<td class="mid ahead"><i class="h${three(next[j]?.length ?? 0)}" style="--i:${i + j}"${tip(next[j]?.length ? count(next[j].length, 'task') : 'Free', `${r.m?.name ?? 'Unassigned'}, ${weekday(d)} ${dm(d)}`, ...(next[j] ?? []).slice(0, 5).map((t) => `– ${t.title}`))}>${next[j]?.length || ''}<span class="sr">${next[j]?.length ? '' : 'Free'}</span></i></td>`).join('')}
+    <td class="mid">${said === 'yes' ? pill('t-mint', 'Yes', 'check') : said === 'no' ? pill('t-slate', 'Not yet', 'clock') : '<span class="muted">–</span>'}</td></tr>`; };
+  return `${top}<section class="chart sumteam"><h3>Team at a glance</h3><div class="wideonly"><table><thead><tr><th scope="col">Person</th><th scope="col">Open tasks</th><th scope="col" class="mid">Overdue</th>${plan.days.map((d) => `<th scope="col" class="mid ahead${d === today() ? ' now' : ''}"><small>${weekday(d)}</small>${dm(d)}</th>`).join('')}<th scope="col" class="mid">Updated today</th></tr></thead><tbody>${rows.map(row).join('')}</tbody></table></div>
+  <p class="key">${['doing', 'blocked', 'todo'].map((k) => `<span><i class="s-${k}"></i>${nameOf(STATUSES, k)}</span>`).join('')}<span class="scale">Tasks a day ${[1, 2, 3].map((x) => `<i class="h${three(x)}">${x}${x > 2 ? '+' : ''}</i>`).join('')}</span></p></section>`;
+}
+const saidToday = ({ days, rows }, now) => new Map(days[0] === now ? rows.map((r) => [r.m.id, r.cells[0].state]) : []); // ngày nghỉ thì không cần báo cáo
 export function reportView() {
   const now = today(), off = holidays(), all = store.all('tasks'), mine = chosen(), ups = store.all('updates'), members = store.all('members');
-  const rows = load(all, members, now), order = rows.filter((r) => r.m).map((r) => r.m); // mọi biểu đồ theo người dùng chung một thứ tự
-  return `${head(`Report, ${weekday(now)} ${dmy(now)}`, peopleGroup())}<div class="report" style="--rows:${Math.max(rows.length, 1)}">${planChart(curve(mine, ups, off, now))}${statusChart(mine)}${loadChart(rows)}${busyChart(busy(all, order, off, now, innerWidth > 600 ? 15 : 10))}${habitChart(habit(all, ups, order, off, now))}${dueChart(deadlines(mine, now))}</div>`;
+  // Khối lượng việc của một người gồm cả việc nhỏ người khác giao cho họ.
+  const work = expand(all), rows = load(work, members, now), order = rows.filter((r) => r.m).map((r) => r.m); // mọi biểu đồ theo người dùng chung một thứ tự
+  const top = head(`Report, ${weekday(now)} ${dmy(now)}`, peopleGroup());
+  if (isBrief()) return `${top}<div class="glance">${glance(curve(mine, ups, off, now), split(mine), rows, busy(work, order, off, now, 5), saidToday(habit(all, ups, order, off, now, 1), now))}</div>`;
+  return `${top}<div class="report" style="--rows:${Math.max(rows.length, 1)}">${planChart(curve(mine, ups, off, now))}${statusChart(mine)}${loadChart(rows)}${busyChart(busy(work, order, off, now, innerWidth > 600 ? 15 : 10))}${habitChart(habit(all, ups, order, off, now))}${dueChart(deadlines(work.filter((t) => !ui.member || t.memberId === ui.member), now))}</div>`;
 }
 
 /* ---------- Chuyển động ---------- */

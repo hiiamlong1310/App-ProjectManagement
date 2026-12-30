@@ -27,5 +27,14 @@ const PATHS = {
   close: '<path d="m6 6 12 12M18 6 6 18"/>',
   arrow: '<path d="M5 12h14M13 6l6 6-6 6"/>',
   check: '<path d="m4.5 12.5 5 5 10-11"/>',
+  library: '<rect x="2.5" y="9" width="6.5" height="6" rx="1.6"/><rect x="15" y="3" width="6.5" height="5" rx="1.6"/><rect x="15" y="16" width="6.5" height="5" rx="1.6"/><path d="M9 12h3M15 5.5h-1.5A1.5 1.5 0 0 0 12 7v10a1.5 1.5 0 0 0 1.5 1.5H15"/>',
+  bell: '<path d="M6 10a6 6 0 0 1 12 0c0 5.5 2 7 2 7H4s2-1.5 2-7"/><path d="M10 20.2a2.2 2.2 0 0 0 4 0"/>',
+  search: '<circle cx="10.8" cy="10.8" r="6.8"/><path d="m16 16 4.5 4.5"/>',
+  steps: '<path d="m3.5 6 1.7 1.7L8.5 4.5M3.5 13l1.7 1.7 3.3-3.2M12 6.5h8.5M12 13.5h8.5M12 20h8.5M4 20h3.5"/>',
+  user: '<circle cx="12" cy="8.5" r="3.8"/><path d="M4.8 20c.6-3.9 3.4-6 7.2-6s6.6 2.1 7.2 6"/>',
+  edit: '<path d="M4 20h4.2L19.5 8.7a2 2 0 0 0 0-2.9l-1.3-1.3a2 2 0 0 0-2.9 0L4 15.8z"/><path d="m13.5 6.3 4.2 4.2"/>',
+  bin: '<path d="M4 6.5h16M9 6.5V4h6v2.5M6 6.5 7 20h10l1-13.5M10 10.5v5.5M14 10.5v5.5"/>',
+  out: '<path d="M10 5H6a2 2 0 0 0-2 2v11a2 2 0 0 0 2 2h11a2 2 0 0 0 2-2v-4M14 4h6v6M20 4l-9 9"/>',
+  minus: '<path d="M6 12h12"/>',
 };
 export const icon = (name) => `<svg class="ic" viewBox="0 0 24 24" aria-hidden="true" focusable="false">${PATHS[name] ?? ''}</svg>`;

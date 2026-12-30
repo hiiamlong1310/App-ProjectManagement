@@ -10,5 +10,9 @@ export const hasRequests = () => access.schema >= 2;
 // Bản 3 thêm Important và lý do Blocked cho Member.
 export const hasExtras = () => isManager() || access.schema >= 3;
 export const canCreate = () => isManager() || hasRequests();
-export const oldDatabase = () => isAdmin() && !!access.email && !(access.schema >= 3);
+// Bản 4 thêm việc nhỏ, Library và thông báo. Dữ liệu mẫu và thư mục trên máy không có đăng nhập nên luôn dùng được.
+export const hasNew = () => !access.email || access.schema >= 4;
+export const oldDatabase = () => isAdmin() && !!access.email && !(access.schema >= 4);
 export const canUpdate = (task) => isManager() || (!!access.memberId && task?.memberId === access.memberId);
+// Người giữ một việc nhỏ đánh dấu xong được, dù công việc là của người khác.
+export const canTick = (task, sub) => canUpdate(task) || (!!access.memberId && sub.memberId === access.memberId);

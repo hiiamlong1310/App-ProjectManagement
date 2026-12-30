@@ -1,14 +1,16 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { parseShareLink, encodeShareUrl } from '../js/link.js';
-import { applyProgress, applyStatus, askFor, settle, levelOf, PRIORITIES, IMPORTANCE } from '../js/model.js';
+import { applyProgress, applyStatus, askFor, settle, levelOf, PRIORITIES, IMPORTANCE, subCount, fromSubs, tickSub, clash, takeSubs, answerAsk, answerDoc } from '../js/model.js';
 import { GraphAdapter } from '../js/adapters/graph.js';
 import { explain, checkConfig } from '../js/auth.js';
-import { access, canUpdate, isManager, canCreate, hasExtras, oldDatabase } from '../js/access.js';
+import { access, canUpdate, canTick, isManager, canCreate, hasExtras, hasNew, oldDatabase } from '../js/access.js';
 import { splitLinks, safeLink, fileKind, plain, weekNo, isWeekend, dates, addDays } from '../js/util.js';
 import { vietnam, holidays, holidayOn, missingYear, saveHolidays } from '../js/holidays.js';
 import { store } from '../js/store.js';
-import { workDays, track, progressOn, curve, load, busy, deadlines, habit } from '../js/stats.js';
+import { workDays, track, progressOn, curve, load, busy, deadlines, habit, expand } from '../js/stats.js';
+import { buildTree, rootsOf, branchOf, above, layout, elbow, findDocs } from '../js/tree.js';
+import { sampleData } from '../js/sample.js';
 
 const L = 'https://contoso-my.sharepoint.com/:f:/p/an/IgAbc';
 test('link: nhận thư mục, bỏ email, tách link dán lặp', () => {
@@ -89,8 +91,8 @@ test('mức Priority, Important và tìm tên không dấu', () => {
   assert.equal(plain('Lắp Đồ gá'), 'lap do ga'); assert.equal(plain('Lắp'.normalize('NFD')), 'lap');
 });
 test('cơ sở dữ liệu bản cũ: member chưa tạo được việc, admin được nhắc', () => {
-  Object.assign(access, { role: 'member', memberId: 'm1', email: 'a@b.c' }); assert.equal(canCreate(), false); access.schema = 2; assert.deepEqual([canCreate(), hasExtras()], [true, false]); access.schema = 3; assert.equal(hasExtras(), true);
-  access.role = 'admin'; assert.equal(oldDatabase(), false); delete access.schema; assert.equal(oldDatabase(), true); assert.equal(canCreate(), true); Object.assign(access, { memberId: '', email: '' }); assert.equal(oldDatabase(), false);
+  Object.assign(access, { role: 'member', memberId: 'm1', email: 'a@b.c' }); assert.equal(canCreate(), false); access.schema = 2; assert.deepEqual([canCreate(), hasExtras()], [true, false]); access.schema = 3; assert.deepEqual([hasExtras(), hasNew()], [true, false]); access.schema = 4; assert.equal(hasNew(), true);
+  access.role = 'admin'; assert.equal(oldDatabase(), false); access.schema = 3; assert.equal(oldDatabase(), true); delete access.schema; assert.equal(oldDatabase(), true); assert.equal(canCreate(), true); Object.assign(access, { memberId: '', email: '' }); assert.deepEqual([oldDatabase(), hasNew()], [false, true]);
 });
 test('tuần bắt đầu từ thứ Hai, số tuần theo ISO 8601', () => {
   const cases = { '2026-01-01': 1, '2026-12-27': 52, '2026-12-28': 53, '2027-01-03': 53, '2027-01-04': 1, '2027-12-31': 52, '2028-01-02': 52, '2028-01-03': 1, '2024-12-30': 1 };
@@ -142,4 +144,56 @@ test('Report: khối lượng việc, ngày bận, hạn và báo cáo ngày', (
   assert.deepEqual(deadlines(tasks, NOW).map((x) => [x.t.id, x.n]), [['a', -6], ['e', 0], ['b', 5]]);
   const h = habit(tasks, [{ memberId: 'm1', taskId: 'a', date: '2026-12-28', progress: 50 }, { memberId: 'm3', taskId: 'd', date: '2026-12-29', progress: 100 }], people, OFF, NOW, 4);
   assert.deepEqual([h.days, ...h.rows.map((r) => r.cells.map((x) => x.state).join())], [['2026-12-25', '2026-12-28', '2026-12-29', '2026-12-30'], ',yes,no,no', ',no,no,no', ',no,yes,']);
+});
+const sub = (id, done, more) => ({ id, title: id, memberId: '', end: '', done, ...more });
+test('việc nhỏ: % là tỉ lệ đã xong, trạng thái đi theo', () => {
+  const t = { status: 'todo', progress: 0, subs: [sub('a', false), sub('b', false), sub('c', false)] };
+  assert.deepEqual(subCount(t), [0, 3]); assert.deepEqual(subCount({}), [0, 0]); assert.equal(fromSubs({ status: 'doing', progress: 40 }).progress, 40);
+  const one = tickSub(t, 'a', true, 'me', 'now'); assert.deepEqual([one.progress, one.status, one.subs[0].doneBy, one.subs[0].doneAt], [33, 'doing', 'me', 'now']);
+  const all = ['b', 'c'].reduce((x, id) => tickSub(x, id, true, 'me', 'now'), { ...one, status: 'blocked', blocker: 'x' }); assert.deepEqual([all.progress, all.status, all.blocker], [100, 'done', '']);
+  const back = tickSub(all, 'c', false, 'me', 'now'); assert.deepEqual([back.progress, back.status, 'doneBy' in back.subs[2]], [67, 'doing', false]);
+  assert.deepEqual(['todo', 'doing', 'blocked', 'done'].map((s) => clash(t, s)), [false, false, false, true]); assert.deepEqual(['todo', 'doing', 'blocked', 'done'].map((s) => clash(all, s)), [true, true, true, false]); assert.deepEqual(['todo', 'doing'].map((s) => clash(one, s)), [true, false]); assert.equal(clash({ status: 'done' }, 'todo'), false);
+});
+test('việc nhỏ: member giao người khác thì thành yêu cầu, người quản lý giao ngay', () => {
+  const t = { asks: { dates: { by: 'me' }, sub_b: { by: 'me', at: 'old', to: 'x' }, sub_c: { by: 'me', at: 'old', to: 'x' } }, subs: [sub('a', false), sub('b', false), sub('c', true, { doneBy: 'x', doneAt: 'then' })] };
+  const list = [{ ...t.subs[0], memberId: 'ha' }, { ...t.subs[1], to: 'x', done: true }, sub('new', true)];
+  const m = takeSubs(t, list, 'me', 'now', false); assert.deepEqual(m.asks, { dates: { by: 'me' }, sub_b: { by: 'me', at: 'old', to: 'x' }, sub_a: { by: 'me', at: 'now', to: 'ha' } }); // yêu cầu cũ còn, việc c đã bỏ nên yêu cầu của nó mất
+  assert.deepEqual(m.subs.map((s) => [s.id, s.memberId, s.done, s.doneBy]), [['a', '', false, undefined], ['b', '', true, 'me'], ['new', '', true, 'me']]); assert.equal('to' in m.subs[1], false);
+  const d = takeSubs(t, [{ ...t.subs[0], memberId: 'ha' }, { ...t.subs[1], memberId: 'lan' }, t.subs[2]], 'sup', 'now', true); assert.deepEqual([d.subs.map((s) => s.memberId), Object.keys(d.asks), d.subs[2].doneBy], [['ha', 'lan', ''], ['dates'], 'x']);
+  assert.deepEqual(answerAsk({ subs: [sub('a', false)], asks: { sub_a: { by: 'me', to: 'ha' } } }, 'sub_a', true, 'sup', 'now'), { subs: [sub('a', false, { memberId: 'ha' })], asks: {}, answer: { kind: 'sub_a', ok: true, by: 'sup', to: 'me', at: 'now' } });
+  assert.equal(answerAsk({ asks: { remove: { by: 'me' } } }, 'remove', true), null); assert.equal(answerAsk({ start: 'a', asks: { dates: { by: 'me', start: 'b', end: 'c' } } }, 'dates', false, 's', 'n').start, 'a');
+  Object.assign(access, { role: 'member', memberId: 'ha' }); assert.deepEqual([canTick({ memberId: 'me' }, { memberId: 'ha' }), canTick({ memberId: 'me' }, { memberId: '' }), canTick({ memberId: 'ha' }, { memberId: '' })], [true, false, true]); Object.assign(access, { role: 'admin', memberId: '' });
+});
+test('việc nhỏ giao cho người khác tính vào khối lượng của người đó', () => {
+  const people = [{ id: 'm1', name: 'An' }, { id: 'm2', name: 'Binh' }], list = [job('a', 'm1', '2026-12-28', '2027-01-08', 'doing', 33, { subs: [sub('1', true, { memberId: 'm2' }), sub('2', false, { memberId: 'm2', end: '2026-12-31' }), sub('3', false)] }), job('b', 'm1', '2026-12-28', '2026-12-29', 'done', 100, { subs: [sub('1', false, { memberId: 'm2' })] })], x = expand(list);
+  assert.deepEqual(x.map((t) => [t.id, t.memberId, t.end, t.status]), [['a', 'm1', '2027-01-08', 'doing'], ['a.1', 'm2', '2027-01-08', 'done'], ['a.2', 'm2', '2026-12-31', 'doing'], ['b', 'm1', '2026-12-29', 'done'], ['b.1', 'm2', '2026-12-29', 'done']]);
+  assert.deepEqual(load(x, people, NOW).map((r) => [r.id, r.total, r.subs]), [['m1', 1, 0], ['m2', 1, 1]]); assert.deepEqual(busy(x, people, OFF, NOW, 3).rows[1].cells.map((c) => c.length), [1, 1, 0]); assert.deepEqual(deadlines(x, NOW).map((d) => d.t.ref), ['a']);
+});
+const node = (id, parent, name, more) => ({ id, parent, name, links: [], ...more });
+test('Library: dựng cây, xếp tên theo số, giữ màu nhánh gốc', () => {
+  const rows = [node('b', '', 'Quality'), node('a', '', 'Équipment'), node('a10', 'a', 'Step 10'), node('a2', 'a', 'step 2'), node('a2x', 'a2', 'Leaf'), node('lost', 'gone', 'Orphan'), node('p', 'a', 'Pending', { ask: { kind: 'add', by: 'ha' } })];
+  const t = buildTree(rows, (r) => r.ask?.kind !== 'add'); assert.deepEqual([...t.keys()], ['a', 'a2', 'a2x', 'a10', 'lost', 'b']); assert.deepEqual(rootsOf(t).map((n) => n.tone), ['blue', 'peach', 'mint']);
+  assert.deepEqual([t.get('a').size, t.get('a').kids, t.get('a2x').path, t.get('a2x').depth, t.get('a2x').tone], [3, ['a2', 'a10'], ['Équipment', 'step 2'], 3, 'blue']); assert.deepEqual(above(t, 'a2x'), ['a', 'a2']); assert.deepEqual(branchOf(t, 'a').map((n) => n.id), ['a', 'a2', 'a2x', 'a10']); assert.equal(buildTree(rows).has('p'), true);
+  const loop = buildTree([node('x', 'y', 'X'), node('y', 'x', 'Y'), node('z', '', 'Z')]); assert.deepEqual([...loop.keys()].sort(), ['x', 'y', 'z']); assert.equal(rootsOf(loop).length, 2); // vòng lặp không làm treo app và không mất nhánh nào
+  assert.equal(buildTree([]).size, 0);
+});
+test('Library: ô cha nằm giữa các ô con, nhánh thu gọn chỉ chiếm một hàng', () => {
+  const t = buildTree([node('a', '', 'A'), node('a1', 'a', '1'), node('a2', 'a', '2'), node('b', '', 'B')]), size = { wide: (depth) => (depth === 1 ? 200 : 240), h: 50, gx: 40, gy: 10, root: 100 }; // mỗi tầng rộng một kiểu
+  const l = layout(t, new Set(), size); assert.deepEqual([...l.spots].map(([k, p]) => [k, p.x, p.y, p.w]), [['a1', 380, 0, 240], ['a2', 380, 60, 240], ['a', 140, 30, 200], ['b', 140, 130, 200]]); assert.deepEqual([l.width, l.height, l.root], [620, 180, { x: 0, y: 80 }]);
+  const s = layout(t, new Set(['a']), size); assert.deepEqual([...s.spots.keys()], ['a', 'b']); assert.deepEqual([s.width, s.height], [340, 120]); assert.deepEqual(layout(buildTree([]), new Set(), size).height, 50);
+  const shape = (d) => d.replace(/-?[\d.]+/g, '0'); assert.equal(shape(elbow(0, 0, 40, 0)), shape(elbow(0, 100, 40, 3))); assert.match(elbow(0, 0, 40, 60), /^M0 0H10Q20 0 20 10V50Q20 60 30 60H40$/);
+});
+test('Library: tìm nhanh không phân biệt dấu, theo tên, tên file và đường dẫn', () => {
+  const t = buildTree([node('a', '', 'Máy ép nhiệt'), node('a1', 'a', 'Hướng dẫn', { links: ['https://a.b/press-manual.pdf'], note: 'Bản 2' }), node('a2', 'a', 'Cài đặt', { links: ['https://a.b/x.xlsx'] }), node('b', '', 'Ép thử')]), ids = (q) => findDocs(q, t).map((n) => n.id);
+  assert.deepEqual(ids('ep'), ['b', 'a', 'a2', 'a1']); assert.deepEqual(ids('huong dan'), ['a1']); assert.deepEqual(ids('may cai dat'), ['a2']); assert.deepEqual(ids('manual'), ['a1']); assert.deepEqual(ids('excel'), ['a2']); assert.deepEqual(ids('ban 2'), ['a1']); assert.deepEqual([ids(''), ids('  '), ids('khong co')], [[], [], []]);
+});
+test('Library: trả lời đề xuất', () => {
+  const d = { id: 'a', parent: 'r', name: 'Old', note: 'n' }, by = { by: 'ha', at: 'x' };
+  assert.deepEqual(answerDoc({ ...d, ask: { kind: 'edit', ...by, set: { name: 'New' } } }, true, 'sup', 'now'), { ...d, name: 'New', updatedBy: 'ha', updatedAt: 'now', approvedBy: 'sup' }); assert.deepEqual(answerDoc({ ...d, ask: { kind: 'edit', ...by, set: { name: 'New' } } }, false), d);
+  assert.equal(answerDoc({ ...d, ask: { kind: 'add', ...by } }, false), null); assert.equal(answerDoc({ ...d, ask: { kind: 'remove', ...by } }, true), null); assert.deepEqual(answerDoc({ ...d, ask: { kind: 'remove', ...by } }, false), d); assert.equal('ask' in answerDoc({ ...d, ask: { kind: 'add', ...by } }, true, 's', 'n'), false);
+});
+test('dữ liệu mẫu: % khớp với việc nhỏ, thông báo và nhánh đều có thật', () => {
+  const s = sampleData(), ids = new Set([...s.tasks, ...s.library].map((x) => x.id));
+  for (const t of s.tasks) if (t.subs) assert.deepEqual([fromSubs(t).progress, fromSubs(t).status], [t.progress, t.status], t.id);
+  assert.ok(s.notices.every((n) => ids.has(n.ref))); assert.equal(buildTree(s.library).size, s.library.length); assert.ok(s.library.every((x) => !x.parent || ids.has(x.parent)));
 });

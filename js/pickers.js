@@ -6,36 +6,42 @@ import { icon } from './icons.js';
 /* ---------- Khung nổi: mỗi lúc chỉ mở một khung, bấm ra ngoài hoặc Esc thì đóng ---------- */
 let opened = null;
 export function closeFloat() { opened?.close(); }
-function float(anchor, panel, { back, onClose } = {}) {
+export const floating = (panel) => opened?.panel === panel;
+export const replace = () => opened?.place(); // khung vừa đổi cỡ thì đặt lại chỗ
+// anchor là một nút, hoặc một hàm tìm nút: màn hình phía sau vẽ lại thì nút cũ không còn, phải tìm lại theo mã.
+export function float(anchor, panel, { back, onClose } = {}) {
   closeFloat();
-  const stop = new AbortController(), on = { signal: stop.signal, capture: true };
+  const stop = new AbortController(), on = { signal: stop.signal, capture: true }, spot = () => (typeof anchor === 'function' ? anchor() : anchor); let last;
   const place = () => {
-    const a = anchor.getBoundingClientRect(), h = panel.offsetHeight, below = innerHeight - a.bottom;
+    const now = spot()?.getBoundingClientRect(), a = now?.width || !last ? now ?? new DOMRect(8, 8) : last, h = panel.offsetHeight, below = innerHeight - a.bottom; last = a;
     panel.style.left = `${clamp(a.left, 8, Math.max(8, innerWidth - panel.offsetWidth - 8))}px`;
     panel.style.top = `${clamp(below > h + 14 || below > a.top ? a.bottom + 6 : a.top - h - 6, 8, Math.max(8, innerHeight - h - 8))}px`;
   };
   panel.hidden = false; place();
   addEventListener('resize', place, on); addEventListener('scroll', (e) => { if (!panel.contains(e.target)) place(); }, on);
-  document.addEventListener('pointerdown', (e) => { if (!panel.contains(e.target) && !anchor.contains(e.target)) closeFloat(); }, on);
+  document.addEventListener('pointerdown', (e) => { if (!panel.contains(e.target) && !spot()?.contains(e.target)) closeFloat(); }, on);
   // Esc chỉ đóng khung nổi, không đóng cả form.
-  document.addEventListener('keydown', (e) => { if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); closeFloat(); back(); } }, on);
+  document.addEventListener('keydown', (e) => { if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); closeFloat(); back?.(); } }, on);
   opened = { panel, place, close() { stop.abort(); panel.hidden = true; opened = null; onClose?.(); } };
 }
 
 /* ---------- Tên việc: gõ chữ nào thì gợi ý tên đã dùng có chữ đó, không phân biệt dấu ---------- */
-export function suggest(input, names) {
+// source: danh sách tên, hoặc hàm nhận chữ đang gõ (đã bỏ dấu) và trả về các dòng { t, more, ic }. take: làm gì khi chọn một dòng.
+// first: đánh dấu sẵn kết quả đầu tiên, nhấn Enter là mở ngay.
+export function suggest(input, source, { label = 'Names used before', first = false, choose = (r) => { input.value = r.t; } } = {}) {
+  const from = typeof source === 'function' ? source : (q) => source.filter((n) => plain(n).includes(q) && n !== input.value.trim()).sort((a, b) => plain(b).startsWith(q) - plain(a).startsWith(q)).slice(0, 6).map((t) => ({ t }));
   const list = document.createElement('ul'); let at = -1, rows = [];
-  Object.assign(list, { className: 'float names', id: `${input.id}-list`, hidden: true }); list.setAttribute('role', 'listbox'); list.setAttribute('aria-label', 'Names used before');
+  Object.assign(list, { className: 'float names', id: `${input.id}-list`, hidden: true }); list.setAttribute('role', 'listbox'); list.setAttribute('aria-label', label);
   for (const [k, v] of Object.entries({ role: 'combobox', 'aria-autocomplete': 'list', 'aria-controls': list.id, 'aria-expanded': 'false' })) input.setAttribute(k, v);
-  input.closest('label').after(list);
+  (input.closest('label') ?? input.parentElement).after(list);
   const mark = (i) => { at = i; [...list.children].forEach((li, n) => li.setAttribute('aria-selected', n === i)); if (i < 0) input.removeAttribute('aria-activedescendant'); else { input.setAttribute('aria-activedescendant', list.children[i].id); list.children[i].scrollIntoView({ block: 'nearest' }); } };
-  const take = (i) => { input.value = rows[i]; input.removeAttribute('aria-invalid'); closeFloat(); input.focus(); };
+  const take = (i) => { const r = rows[i]; input.removeAttribute('aria-invalid'); closeFloat(); choose(r); input.focus(); };
   const find = () => {
     const q = plain(input.value.trim());
-    rows = q ? names.filter((n) => plain(n).includes(q) && n !== input.value.trim()).sort((a, b) => plain(b).startsWith(q) - plain(a).startsWith(q)).slice(0, 6) : [];
+    rows = q ? from(q) : [];
     if (!rows.length) { if (opened?.panel === list) closeFloat(); return; }
-    list.innerHTML = rows.map((n, i) => { const s = plain(n).indexOf(q), t = n.normalize('NFC'); return `<li role="option" id="${list.id}-${i}" data-i="${i}">${icon('clock')}<span>${esc(t.slice(0, s))}<mark>${esc(t.slice(s, s + q.length))}</mark>${esc(t.slice(s + q.length))}</span></li>`; }).join('');
-    list.style.width = `${input.offsetWidth}px`; if (opened?.panel === list) opened.place(); else { float(input, list, { back: () => input.focus(), onClose: () => input.setAttribute('aria-expanded', 'false') }); input.setAttribute('aria-expanded', 'true'); } mark(-1);
+    list.innerHTML = rows.map((r, i) => `<li role="option" id="${list.id}-${i}" data-i="${i}">${icon(r.ic ?? 'clock')}<span>${marked(r.t, q)}${r.more ? `<small>${esc(r.more)}</small>` : ''}</span></li>`).join('');
+    list.style.width = `${Math.max(input.offsetWidth, Math.min(360, innerWidth - 32))}px`; if (opened?.panel === list) opened.place(); else { float(input, list, { back: () => input.focus(), onClose: () => input.setAttribute('aria-expanded', 'false') }); input.setAttribute('aria-expanded', 'true'); } mark(first && rows[0].id ? 0 : -1);
   };
   input.addEventListener('input', find);
   input.addEventListener('blur', () => { if (opened?.panel === list) closeFloat(); });
@@ -46,6 +52,12 @@ export function suggest(input, names) {
   });
   list.addEventListener('pointerdown', (e) => e.preventDefault()); // giữ con trỏ ở ô tên
   list.addEventListener('click', (e) => { const li = e.target.closest('li'); if (li) take(Number(li.dataset.i)); });
+}
+
+// Gạch chân phần khớp với chữ đang gõ (q đã bỏ dấu).
+export function marked(text, q) {
+  const t = text.normalize('NFC'), s = q ? plain(t).indexOf(q) : -1;
+  return s < 0 ? esc(t) : `${esc(t.slice(0, s))}<mark>${esc(t.slice(s, s + q.length))}</mark>${esc(t.slice(s + q.length))}`;
 }
 
 /* ---------- Lịch dùng chung: tuần bắt đầu thứ Hai, cuối tuần và ngày lễ màu đỏ, ngày lễ có ghi chú bên dưới ---------- */
@@ -101,16 +113,25 @@ export function dateRange(box) {
   };
   show();
 }
-// Chọn một ngày bất kỳ cho màn hình Today.
-export function pickDay(anchor, day, choose, onClose) {
-  const cal = document.createElement('div'); cal.className = 'cal float'; cal.hidden = true; cal.setAttribute('role', 'dialog'); cal.setAttribute('aria-label', 'Choose a day'); document.body.append(cal);
-  const to = calendar(cal, { title: () => 'Go to a <b>day</b>', picked: () => [day, day], extra: () => quick([[today(), 'Today']]), choose: (d) => { choose(d); closeFloat(); } });
-  float(anchor, cal, { back: () => anchor.focus(), onClose: () => { cal.remove(); onClose(); } }); to(day);
+// Chọn một ngày: màn hình Today, hoặc hạn riêng của một việc nhỏ. Trong hộp thoại thì lịch phải nằm trong hộp thoại mới bấm được.
+export function pickDay(anchor, day, choose, onClose, { title = 'Go to a <b>day</b>', jump = [[today(), 'Today']], at = day } = {}) {
+  const cal = document.createElement('div'); cal.className = 'cal float'; cal.hidden = true; cal.setAttribute('role', 'dialog'); cal.setAttribute('aria-label', 'Choose a day'); (anchor.closest('dialog') ?? document.body).append(cal);
+  const to = calendar(cal, { title: () => title, picked: () => [day, day], extra: () => quick(jump), choose: (d) => { choose(d); closeFloat(); } });
+  float(anchor, cal, { back: () => anchor.focus(), onClose: () => { cal.remove(); onClose?.(); } }); to(at);
+}
+// Chọn một dòng trong danh sách ngắn. rows: [[giá trị, html]].
+export function menu(anchor, rows, value, label, choose) {
+  const box = document.createElement('div'); box.className = 'menu float'; box.hidden = true; box.setAttribute('role', 'menu'); box.setAttribute('aria-label', label);
+  box.innerHTML = rows.map(([v, html]) => `<button type="button" role="menuitemradio" aria-checked="${v === value}" data-v="${esc(v)}">${html}</button>`).join(''); (anchor.closest('dialog') ?? document.body).append(box);
+  box.addEventListener('click', (e) => { const b = e.target.closest('button'); if (b) { closeFloat(); choose(b.dataset.v); } });
+  box.addEventListener('keydown', (e) => { const n = { ArrowDown: 1, ArrowUp: -1 }[e.key]; if (!n) return; e.preventDefault(); const l = [...box.children]; l[(l.indexOf(document.activeElement) + n + l.length) % l.length].focus(); });
+  float(anchor, box, { back: () => anchor.focus(), onClose: () => box.remove() }); (box.querySelector('[aria-checked=true]') ?? box.firstElementChild).focus();
 }
 
 /* ---------- Link: mỗi link một ô riêng, dán xong thì rút gọn thành loại file ---------- */
 export const fileBox = (u, remove = '') => { const k = fileKind(u); return `<span class="file ${k.tone}"><a href="${esc(u)}" target="_blank" rel="noopener noreferrer" title="${esc(k.name ? `${k.name}\n${u}` : u)}">${icon(k.icon)}<span>${esc(k.label)}</span></a>${remove}</span>`; };
-export function linkBoxes(box) {
+// Gõ chữ thường thì tìm tài liệu trong Library theo tên (field.find), chọn là thêm mọi link của tài liệu đó.
+export function linkBoxes(box, form, field) {
   const out = box.querySelector('[name=links]'), entry = box.querySelector('.entry'), tip = box.querySelector('.tip'), files = box.querySelector('.files');
   let list = splitLinks(out.value).filter(safeLink);
   const sync = () => { out.value = [...list, ...splitLinks(entry.value)].join('\n'); };
@@ -121,7 +142,7 @@ export function linkBoxes(box) {
     entry.placeholder = list.length ? 'Paste another link' : 'Paste a link'; sync();
   };
   const take = (text) => { // trả về true nếu có link dùng được
-    const good = splitLinks(text).filter(safeLink); if (!good.length) return false;
+    const good = splitLinks(text).map(safeLink).filter(Boolean); if (!good.length) return false;
     const fresh = good.filter((u) => !list.includes(u)); list = [...list, ...fresh]; entry.value = ''; tip.hidden = true; entry.removeAttribute('aria-invalid'); draw(fresh); return true;
   };
   const bad = () => { tip.hidden = false; entry.setAttribute('aria-invalid', 'true'); };
@@ -130,7 +151,48 @@ export function linkBoxes(box) {
   entry.addEventListener('change', () => { if (entry.value.trim() && !take(entry.value)) bad(); });
   entry.addEventListener('keydown', (e) => { if (e.key === 'Enter' && entry.value.trim()) { e.preventDefault(); if (!take(entry.value)) bad(); } });
   files.addEventListener('click', (e) => { const b = e.target.closest('[data-i]'); if (!b) return; list.splice(Number(b.dataset.i), 1); draw(); entry.focus(); });
+  if (field?.find) suggest(entry, (q) => (safeLink(entry.value.trim()) ? [] : field.find(q)), { label: 'Documents in the Library', choose: (r) => take(r.links.join('\n')) });
   draw();
+}
+
+/* ---------- Việc nhỏ trong form: mỗi việc một dòng, gõ tên rồi Enter là thêm, dán nhiều dòng là thêm nhiều việc ---------- */
+// Tên từ danh sách dán vào: bỏ dấu đầu dòng và số thứ tự.
+const lines = (text) => text.split(/\r?\n/).map((x) => x.replace(/^\s*(?:[-*•–]|\d+[.)]|\[[ x]?\])\s+/i, '').trim().slice(0, 200)).filter(Boolean);
+export function subRows(box, form, field) {
+  const out = box.querySelector('[name=subs]'), ul = box.querySelector('ul'), entry = box.querySelector('.entry'), sum = box.querySelector('output'), tip = box.querySelector('.tip'), bar = form.elements.progress, prog = bar?.closest('.prog');
+  const list = field.value.map((s) => ({ ...s, ...(field.asks?.[`sub_${s.id}`] ? { to: field.asks[`sub_${s.id}`].to } : {}) })), face = (id) => field.people.find(([v]) => v === id) ?? [id, 'Former member', ''], owner = () => form.elements.memberId?.value ?? field.owner ?? '';
+  const mine = (id) => !field.ask || !id || id === field.me; // giao ngay được, không cần ai đồng ý
+  const sync = () => {
+    const extra = entry.value.trim(), all = [...list.filter((s) => s.title.trim()), ...(extra ? [field.make(extra)] : [])], done = all.filter((s) => s.done).length;
+    out.value = JSON.stringify(all.map((s) => ({ ...s, title: s.title.trim() }))); sum.textContent = list.length ? `${done}/${all.length}` : '';
+    tip.hidden = !list.some((s) => !s.to && !mine(s.memberId) && s.memberId !== field.value.find((x) => x.id === s.id)?.memberId);
+    if (!prog) return;
+    // Có việc nhỏ thì % tự tính, thanh kéo chỉ để xem. Bỏ hết việc nhỏ thì kéo tay lại như thường.
+    prog.classList.toggle('auto', all.length > 0); bar.disabled = all.length > 0; bar.step = all.length ? 1 : 5;
+    if (all.length) { bar.value = Math.round((100 * done) / all.length); bar.dispatchEvent(new Event('input', { bubbles: true })); }
+  };
+  const row = (s) => { const [, name, img] = face(s.to ?? s.memberId), who = s.to ? `Waiting for ${name} to accept` : s.memberId ? name : 'Same person as the task'; return `<li data-id="${esc(s.id)}" class="${s.done ? 'done' : ''}"><label class="tick"><input type="checkbox"${s.done ? ' checked' : ''} aria-label="Done"></label><input class="subname" maxlength="200" value="${esc(s.title)}" aria-label="Sub task name"><button type="button" class="subwho${s.to ? ' wait' : ''}" data-do="who" aria-haspopup="menu" aria-label="Person: ${esc(who)}" title="${esc(who)}">${s.memberId || s.to ? img : icon('user')}</button><button type="button" class="subday${s.end && s.end < today() && !s.done ? ' late' : ''}" data-do="day" aria-haspopup="dialog" aria-label="Due date: ${s.end ? dm(s.end) : 'same as the task'}" title="${s.end ? `Due ${dm(s.end)}` : 'Same due date as the task'}">${s.end ? dm(s.end) : icon('calendar')}</button><button type="button" class="subdel" data-do="del" aria-label="Remove ${esc(s.title)}">${icon('close')}</button></li>`; };
+  const draw = (focus) => { ul.innerHTML = list.map(row).join(''); ul.hidden = !list.length; sync(); if (focus) ul.querySelector(focus)?.focus(); };
+  const add = (names) => { list.push(...names.slice(0, 100 - list.length).map((t) => field.make(t))); entry.value = ''; draw(); ul.lastElementChild?.classList.add('fresh'); entry.focus(); entry.scrollIntoView({ block: 'nearest' }); };
+  const of = (el) => list.find((s) => s.id === el.closest('li')?.dataset.id);
+  entry.addEventListener('keydown', (e) => { if (e.key === 'Enter' && entry.value.trim()) { e.preventDefault(); add([entry.value.trim()]); } });
+  entry.addEventListener('paste', (e) => { const l = lines(e.clipboardData?.getData('text') ?? ''); if (l.length > 1) { e.preventDefault(); add(l); } });
+  entry.addEventListener('input', sync);
+  ul.addEventListener('input', (e) => { const s = of(e.target); if (e.target.type === 'checkbox') { s.done = e.target.checked; e.target.closest('li').classList.toggle('done', s.done); } else s.title = e.target.value; sync(); });
+  ul.addEventListener('keydown', (e) => { if (e.key === 'Enter' && e.target.matches('.subname')) { e.preventDefault(); entry.focus(); } });
+  ul.addEventListener('click', (e) => {
+    const b = e.target.closest('[data-do]'), s = b && of(b); if (!s) return; const again = `[data-id="${s.id}"] [data-do=${b.dataset.do}]`;
+    if (b.dataset.do === 'del') { const i = list.indexOf(s); list.splice(i, 1); draw(); (ul.children[Math.min(i, list.length - 1)]?.querySelector('.subdel') ?? entry).focus(); }
+    else if (b.dataset.do === 'who') menu(b, field.people.filter(([v]) => v !== owner() || v === s.memberId).map(([v, n, img]) => [v, `${v ? img : `<span class="av sm t-slate">${icon('user')}</span>`}${esc(v ? n : 'Same person as the task')}`]), s.to ?? s.memberId, 'Person', (v) => { s.memberId = v; delete s.to; draw(again); });
+    else pickDay(b, s.end, (d) => { s.end = d; draw(again); }, null, { title: 'Select the <b>due date</b>', at: s.end || form.elements.end?.value || today(), jump: [['', 'Same as the task'], [today(), 'Today'], [addDays(today(), 1), 'Tomorrow']] });
+  });
+  draw();
+}
+// Chỉ đánh dấu xong, không sửa: dùng trong báo cáo ngày và khi kéo thẻ sang trạng thái trái với việc nhỏ.
+export function tickRows(box) {
+  const out = box.querySelector('[type=hidden]'), sum = box.querySelector('output'), all = [...box.querySelectorAll('[type=checkbox]')];
+  const sync = () => { const on = all.filter((x) => x.checked); out.value = on.map((x) => x.value).join(' '); sum.textContent = `${Math.round((100 * on.length) / all.length)}%`; };
+  box.addEventListener('change', sync); sync();
 }
 
 /* ---------- Người phụ trách: vài người hay giao việc hiện sẵn, còn lại nằm sau nút More ---------- */

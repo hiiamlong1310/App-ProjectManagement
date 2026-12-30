@@ -17,7 +17,7 @@ export class SupabaseAdapter {
       this.#seen = data.at(-1).version;
     }
   }
-  // Store gọi list cho cả 4 nhóm cùng lúc: dùng chung một lần tải.
+  // Store gọi list cho mọi nhóm cùng lúc: dùng chung một lần tải.
   async list(coll) {
     await (this.#pull ??= this.#load().finally(() => { this.#pull = null; }));
     const records = [...this.#rows.values()].filter((r) => r.coll === coll && !r.deleted).map((r) => ({ id: r.id, data: structuredClone(r.data), tag: r.version }));
@@ -34,10 +34,13 @@ export class SupabaseAdapter {
     this.#keep({ coll, id, data: structuredClone(data), version, deleted: false });
     return version;
   }
-  async decide(id, kind, ok, at) {
-    const { error, status } = await this.client.rpc('decide_request', { p_id: id, p_kind: kind, p_ok: ok, p_at: at });
-    if (error) throw new Error(explain({ ...error, status }));
-  }
+  // Các hàm tự kiểm tra quyền rồi tự sửa bản ghi ở máy chủ. Store tải lại phần vừa đổi sau khi gọi.
+  async #run(fn, args) { const { error, status } = await this.client.rpc(fn, args); if (error) throw new Error(explain({ ...error, status })); }
+  decide(id, kind, ok, at) { return this.#run('decide_request', { p_id: id, p_kind: kind, p_ok: ok, p_at: at }); }
+  decideDocs(items, ok) { return this.#run('decide_library', { p_items: items, p_ok: ok }); }
+  tick(id, sub, done) { return this.#run('tick_sub', { p_id: id, p_sub: sub, p_done: done }); }
+  readNotices(ids) { return this.#run('read_notices', { p_ids: ids }); }
+  dailyCheck(day) { return this.#run('daily_check', { p_today: day }); }
   async remove(coll, id, tag) {
     const version = await this.#call('remove_record', coll, id, tag);
     if (version) this.#keep({ coll, id, data: {}, version, deleted: true }); else this.#rows.delete(`${coll}/${id}`);

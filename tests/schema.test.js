@@ -22,7 +22,8 @@ export async function setup(db) {
   await db.exec(`set role owner; ${process.env.OLD_SCHEMA ? readFileSync(process.env.OLD_SCHEMA, 'utf8') : ''}; ${sql}; ${sql}; reset role;`); // chạy hai lần: phải chạy lại được
 }
 
-test('schema: quyền Admin, Supervisor, Member', { skip: !PGlite && 'chưa cài pglite' }, async (t) => {
+// Một nhóm mới tinh: as gọi hàm với tư cách một người, join là đăng ký rồi xác nhận email.
+async function open() {
   const db = await PGlite.create();
   await setup(db);
   const as = async (who, q, args = [], session = who && U[who]) => {
@@ -35,10 +36,14 @@ test('schema: quyền Admin, Supervisor, Member', { skip: !PGlite && 'chưa cài
   const confirm = async (who) => { await db.exec('set role supabase_auth_admin'); try { await db.query('update auth.users set email_confirmed_at = now() where id = $1', [U[who]]); await db.query('insert into auth.sessions values ($1, $1)', [U[who]]); } finally { await db.exec('reset role'); } };
 
   await db.exec(`set role owner; select private.put_account('Admin@X.com ', 'An', 'Lead', 'admin'); reset role;`);
-  const join = async (who, email) => { await register(who, email); await confirm(who); };
+  const join = async (who, email, name) => { await register(who, email, name); await confirm(who); };
   await join('admin', 'admin@x.com');
+  return { db, as, save, denied, register, confirm, join };
+}
+test('schema: quyền Admin, Supervisor, Member', { skip: !PGlite && 'chưa cài pglite' }, async (t) => {
+  const { db, as, save, denied, register, confirm, join } = await open();
   const [{ a }] = await as('admin', 'select public.my_account() a');
-  assert.equal(a.role, 'admin'); assert.equal(a.email, 'admin@x.com'); assert.equal(a.schema, 3);
+  assert.equal(a.role, 'admin'); assert.equal(a.email, 'admin@x.com'); assert.equal(a.schema, 4);
 
   await as('admin', `select public.save_account('sup@x.com','Binh','Production','supervisor',true)`);
   await as('admin', `select public.save_account('mem@x.com','Chi','Quality','member',true)`);
@@ -143,6 +148,122 @@ test('schema: quyền Admin, Supervisor, Member', { skip: !PGlite && 'chưa cài
     assert.equal((await as('admin', 'select public.my_account() a'))[0].a.autoApprove, false); await denied(as('sup', 'select public.set_auto_approve(true)'));
     await as('admin', 'select public.set_auto_approve(true)'); await join('new2', 'new2@x.com'); const [{ a }] = await as('new2', 'select public.my_account() a'); assert.equal(a.role, 'member');
     await as('admin', 'select public.set_auto_approve(false)'); await join('out', 'out@x.com'); assert.deepEqual((await as('out', 'select public.my_account() a'))[0].a, { blocked: 'pending' });
+  });
+  await db.close();
+});
+
+test('schema: thông báo, việc nhỏ và Library', { skip: !PGlite && 'chưa cài pglite' }, async (t) => {
+  const { db, as, save, denied, join } = await open(), id = {};
+  for (const [w, name, role] of [['sup', 'Binh', 'supervisor'], ['mem', 'Chi', 'member'], ['out', 'Dung', 'member']]) { await as('admin', 'select public.save_account($1,$2,$3,$4,true)', [`${w}@x.com`, name, '', role]); await join(w, `${w}@x.com`); }
+  for (const w of ['admin', 'sup', 'mem', 'out']) id[w] = (await as(w, 'select public.my_account() a'))[0].a.memberId;
+  const get = async (coll, x) => (await as('admin', 'select data, version::int, deleted from public.records where coll = $1 and id = $2', [coll, x]))[0];
+  const edit = async (who, coll, x, change) => { const c = await get(coll, x); return save(who, coll, { ...c.data, ...change }, c.version); };
+  const news = async (who, kind) => (await as(who, `select data from public.records where coll = 'notices' and not deleted order by version`)).map((r) => r.data).filter((n) => !kind || n.kind === kind);
+  const read = async (who) => as(who, 'select public.read_notices($1)', [(await news(who)).map((n) => n.id)]);
+  const quiet = async () => { await db.exec(`delete from public.records where coll = 'notices'`); };
+  const kinds = async (who) => (await news(who)).map((n) => n.kind).sort().join();
+  const task = (x, who, more) => ({ id: x, title: `Task ${x}`, memberId: id[who], start: '2026-01-01', end: '2026-01-05', status: 'todo', progress: 0, ...more });
+  const day = (n) => new Date(Date.now() + n * 864e5).toISOString().slice(0, 10);
+
+  await t.test('thông báo: chỉ người nhận đọc được, không ai tự tạo hay sửa được', async () => {
+    await save('sup', 'tasks', task('a', 'mem'));
+    const [n] = await news('mem'); assert.deepEqual([n.kind, n.by, n.ref, n.title, n.end, n.to], ['assigned', id.sup, 'a', 'Task a', '2026-01-05', id.mem]);
+    for (const w of ['admin', 'sup', 'out']) assert.equal((await news(w)).length, 0, w);
+    for (const w of ['admin', 'mem']) { await denied(save(w, 'notices', { ...n, id: 'fake', to: id.sup })); await denied(save(w, 'notices', { ...n, title: 'x' }, null, true)); await denied(as(w, `select public.remove_record('notices',$1,null,true)`, [n.id])); await denied(as(w, `select private.notify('x','assigned','y','a','{}','{}')`)); }
+    await as('out', 'select public.read_notices($1)', [[n.id]]); assert.equal('read' in (await news('mem'))[0], false); // không đánh dấu hộ người khác
+    await read('mem'); assert.ok((await news('mem'))[0].read);
+    await denied(as(null, 'select public.read_notices($1)', [[n.id]]));
+  });
+  await t.test('việc của mình: đổi ngày, đổi ưu tiên, giao người khác, xóa', async () => {
+    await quiet(); await edit('sup', 'tasks', 'a', { end: '2026-01-07' }); await edit('sup', 'tasks', 'a', { end: '2026-01-09', priority: 'high', important: 'low' });
+    let l = await news('mem'); assert.equal(l.length, 1); assert.deepEqual([l[0].kind, l[0].was, l[0].now], ['changed', { end: '2026-01-05', priority: 'normal' }, { end: '2026-01-09', priority: 'high' }]); // gộp hai lần sửa, Important trống và low là một
+    await edit('sup', 'tasks', 'a', { end: '2026-01-05', priority: 'normal' }); assert.equal((await news('mem')).length, 0); // trả lại như cũ
+    await edit('sup', 'tasks', 'a', { title: 'Renamed', note: 'x' }); assert.equal((await news('mem')).length, 0);
+    await edit('mem', 'tasks', 'a', { priority: 'high' }); assert.equal((await news('mem')).length + (await news('sup')).length, 0); // tự mình sửa thì không báo
+    await edit('sup', 'tasks', 'a', { memberId: id.out }); assert.equal(await kinds('mem'), 'taken'); assert.equal((await news('mem'))[0].now, id.out); assert.equal(await kinds('out'), 'assigned');
+    await as('admin', `select public.remove_record('tasks','a',null,true)`); l = await news('out'); assert.deepEqual(l.map((n) => [n.kind, n.title]), [['deleted', 'Renamed']]); assert.equal(await kinds('mem'), '');
+    await save('sup', 'tasks', task('s', 'sup')); assert.equal(await kinds('sup'), '');
+  });
+  await t.test('vấn đề của nhóm: Blocked, xong, quá hạn chỉ báo Supervisor và Admin', async () => {
+    await quiet(); await save('mem', 'tasks', task('b', 'mem')); assert.equal(await kinds('admin'), '');
+    await edit('mem', 'tasks', 'b', { status: 'blocked', progress: 10 }); await edit('mem', 'tasks', 'b', { blocker: 'No parts' });
+    for (const w of ['admin', 'sup']) assert.deepEqual((await news(w)).map((n) => [n.kind, n.why, n.who]), [['blocked', 'No parts', id.mem]]); assert.equal(await kinds('out'), '');
+    await read('admin'); await edit('mem', 'tasks', 'b', { status: 'doing', blocker: '' }); assert.equal(await kinds('sup'), ''); assert.equal(await kinds('admin'), 'blocked'); // hết kẹt thì bỏ thông báo chưa đọc
+    await edit('sup', 'tasks', 'b', { status: 'done', progress: 100 }); assert.equal(await kinds('sup'), ''); assert.equal(await kinds('admin'), 'blocked,done');
+    await quiet(); await save('mem', 'tasks', task('l1', 'mem', { start: day(-9), end: day(-2) })); await save('mem', 'tasks', task('l2', 'mem', { start: day(-90), end: day(-60) })); await save('mem', 'tasks', task('l3', 'mem', { end: day(3) }));
+    await as('mem', 'select public.daily_check($1)', [day(0)]); assert.equal(await kinds('admin'), '');
+    for (let i = 0; i < 2; i++) await as('sup', 'select public.daily_check($1)', [day(0)]); for (const w of ['admin', 'sup']) assert.deepEqual((await news(w)).map((n) => [n.kind, n.ref, n.end]), [['late', 'l1', day(-2)]]);
+    await edit('sup', 'tasks', 'l1', { end: day(4) }); assert.equal(await kinds('admin'), ''); await edit('sup', 'tasks', 'l1', { end: day(-1) }); await as('admin', 'select public.daily_check($1)', [day(0)]); assert.equal(await kinds('admin'), 'late'); // hạn mới lại quá thì báo lại
+    for (const d of ['2020-01-01', 'x', null]) await assert.rejects(as('admin', 'select public.daily_check($1)', [d]), /date on this computer/);
+    await db.exec(`update public.records set updated_at = now() - interval '15 days' where coll = 'notices'`); await read('sup'); await db.exec(`update public.records set updated_at = now() - interval '15 days' where coll = 'notices'`); await as('sup', 'select public.daily_check($1)', [day(0)]); assert.equal(await kinds('admin'), 'late'); assert.equal((await db.query(`select 1 from public.records where coll = 'notices' and deleted`)).rows.length, 0);
+  });
+  await t.test('phê duyệt: báo người duyệt, trả lời xong thì báo người xin và bỏ thông báo của người duyệt', async () => {
+    await quiet(); await save('mem', 'tasks', task('c', 'mem')); const dates = { by: id.mem, at: 'a1', start: '2026-01-01', end: '2026-01-09', why: 'late parts' };
+    await edit('mem', 'tasks', 'c', { asks: { dates } }); for (const w of ['admin', 'sup']) assert.deepEqual((await news(w)).map((n) => [n.kind, n.ask, n.askAt, n.by]), [['ask', 'dates', 'a1', id.mem]]); assert.equal(await kinds('mem'), '');
+    await edit('mem', 'tasks', 'c', { asks: { dates: { ...dates, at: 'a2' } } }); assert.deepEqual((await news('sup')).map((n) => n.askAt), ['a2']); // gửi lại thì thay thông báo cũ
+    await as('sup', `select public.decide_request('c','dates',true,'a2')`); assert.equal(await kinds('admin'), ''); const [n] = await news('mem'); assert.deepEqual([n.kind, n.ask, n.ok, n.by, n.now], ['answer', 'dates', true, id.sup, { start: '2026-01-01', end: '2026-01-09' }]); assert.equal((await news('mem')).length, 1);
+    // giao việc: người được giao cũng nhận yêu cầu
+    await quiet(); await edit('mem', 'tasks', 'c', { asks: { assign: { by: id.mem, at: 'b1', to: id.out } } }); assert.equal(await kinds('out'), 'ask'); await as('out', `select public.decide_request('c','assign',false,'b1')`); assert.equal(await kinds('out'), ''); assert.equal((await news('mem'))[0].ok, false); assert.equal(await kinds('sup'), '');
+    await quiet(); await edit('mem', 'tasks', 'c', { asks: { assign: { by: id.mem, at: 'b2', to: id.out } } }); await as('admin', `select public.decide_request('c','assign',true,'b2')`); assert.deepEqual((await news('out')).map((x) => [x.kind, x.by]), [['assigned', id.mem]]); assert.equal(await kinds('mem'), 'answer');
+    // rút lại, xóa
+    await quiet(); await edit('out', 'tasks', 'c', { asks: { remove: { by: id.out, at: 'c1' } } }); await edit('out', 'tasks', 'c', { asks: {} }); assert.equal(await kinds('sup'), ''); await edit('out', 'tasks', 'c', { asks: { remove: { by: id.out, at: 'c2' } } }); await as('sup', `select public.decide_request('c','remove',true,'c2')`); assert.equal(await kinds('out'), 'answer'); assert.equal(await kinds('admin'), '');
+  });
+  await t.test('người mới chờ duyệt: báo Admin, duyệt xong thì bỏ', async () => {
+    await quiet(); await join('new1', 'new1@x.com', 'Nam'); assert.deepEqual((await news('admin')).map((n) => [n.kind, n.title, n.ref]), [['account', 'Nam', 'new1@x.com']]); assert.equal(await kinds('sup'), '');
+    await as('admin', `select public.save_account('new1@x.com','Nam','','member',true)`); assert.equal(await kinds('admin'), ''); await join('new2', 'new2@x.com', 'Mai'); assert.equal(await kinds('admin'), 'account'); await as('admin', `select public.remove_account('new2@x.com')`); assert.equal(await kinds('admin'), '');
+  });
+
+  const sub = (x, more) => ({ id: x, title: `Sub ${x}`, done: false, ...more }), tick = (who, x, s, on) => as(who, 'select public.tick_sub($1,$2,$3) v', [x, s, on]);
+  await t.test('việc nhỏ: member tự thêm trong việc của mình, giao người khác thì phải xin', async () => {
+    await quiet(); await save('mem', 'tasks', task('d', 'mem', { subs: [sub('1'), sub('2', { memberId: id.mem, end: '2026-01-03' })] }));
+    for (const subs of [{}, 'x', [sub('1'), sub('1')], [sub('')], [sub('a b')], [sub('1', { title: ' ' })], [sub('1', { title: 'x'.repeat(201) })], [sub('1', { done: 'yes' })], [sub('1', { end: 'soon' })], [sub('1', { memberId: id.out })], [null], Array.from({ length: 101 }, (_, i) => sub(`${i}`))]) await denied(edit('mem', 'tasks', 'd', { subs }));
+    await denied(edit('out', 'tasks', 'd', { subs: [] }));
+    const ask = (to, at, key = 'sub_1') => edit('mem', 'tasks', 'd', { asks: { [key]: { by: id.mem, at, to } } });
+    await denied(ask(id.out, 'x', 'sub_9')); await denied(ask(id.mem, 'x')); await denied(ask('nobody', 'x'));
+    await ask(id.out, 's1'); assert.equal(await kinds('out'), 'ask'); await denied(as('mem', `select public.decide_request('d','sub_1',true,'s1')`)); await as('out', `select public.decide_request('d','sub_1',true,'s1')`);
+    const d = (await get('tasks', 'd')).data; assert.deepEqual(d.subs.map((s) => s.memberId), [id.out, id.mem]); assert.deepEqual([d.memberId, d.asks], [id.mem, {}]); const [n] = await news('mem'); assert.deepEqual([n.kind, n.ask, n.ok, n.sub], ['answer', 'sub_1', true, 'Sub 1']);
+    await edit('mem', 'tasks', 'd', { subs: d.subs.map((s) => ({ ...s, title: 'Kept' })) }); // giữ người cũ thì không cần xin lại
+    await ask(id.out, 's2', 'sub_2'); await edit('mem', 'tasks', 'd', { subs: [d.subs[0]] }); await assert.rejects(as('sup', `select public.decide_request('d','sub_2',true,'s2')`), /was removed/); await as('sup', `select public.decide_request('d','sub_2',false,'s2')`);
+  });
+  await t.test('việc nhỏ: người giữ đánh dấu xong, % và trạng thái tự đổi', async () => {
+    await quiet(); await save('sup', 'tasks', task('e', 'mem', { subs: [sub('1', { memberId: id.out }), sub('2', { memberId: id.out }), sub('3')] })); assert.deepEqual((await news('out')).map((n) => [n.kind, n.sub, n.n, n.end]), [['sub', 'Sub 1', 2, '2026-01-05']]); assert.equal(await kinds('mem'), 'assigned');
+    await denied(tick('out', 'e', '3', true)); await assert.rejects(tick('out', 'e', '9', true), /was removed/); await denied(tick(null, 'e', '1', true));
+    await tick('out', 'e', '1', true); let d = (await get('tasks', 'e')).data; assert.deepEqual([d.progress, d.status, d.subs[0].doneBy, d.subs.length], [33, 'doing', id.out, 3]); assert.deepEqual((await news('mem')).map((n) => [n.kind, n.sub]).at(-1), ['subdone', 'Sub 1']);
+    const v1 = (await get('tasks', 'e')).version; await tick('out', 'e', '1', true); assert.equal((await get('tasks', 'e')).version, v1); // đã xong sẵn thì không ghi lại
+    await edit('mem', 'tasks', 'e', { status: 'blocked', blocker: 'Wait' }); await tick('mem', 'e', '3', true); d = (await get('tasks', 'e')).data; assert.deepEqual([d.progress, d.status, d.blocker], [67, 'blocked', 'Wait']);
+    await quiet(); await tick('out', 'e', '2', true); d = (await get('tasks', 'e')).data; assert.deepEqual([d.progress, d.status, d.blocker], [100, 'done', '']); assert.equal(await kinds('sup'), 'done');
+    await tick('sup', 'e', '2', false); d = (await get('tasks', 'e')).data; assert.deepEqual([d.progress, d.status, d.subs[1].doneBy], [67, 'doing', undefined]); await tick('sup', 'e', '1', false); await tick('sup', 'e', '3', false); d = (await get('tasks', 'e')).data; assert.deepEqual([d.progress, d.status], [0, 'doing']);
+    await quiet(); await as('sup', `select public.remove_record('tasks','e',null,true)`); assert.deepEqual((await news('out')).map((n) => [n.kind, n.sub]), [['deleted', 'Sub 1']]);
+  });
+
+  const node = (x, parent, more) => ({ id: x, parent, name: `Doc ${x}`, note: '', links: [], ...more }), ask = (kind, by, at, set) => ({ ask: { kind, by: id[by], at, ...(set ? { set } : {}) } }), answer = (who, items, ok) => as(who, 'select public.decide_library($1,$2)', [items, ok]);
+  await t.test('Library: Supervisor dựng nhánh, member chỉ đề xuất', async () => {
+    await quiet(); await save('sup', 'library', node('r', '', { links: ['https://a.b/c'] })); await save('sup', 'library', node('r1', 'r')); assert.equal((await get('library', 'r')).data.by, id.sup); assert.equal(await kinds('admin'), '');
+    for (const x of [{ name: '' }, { name: 'x'.repeat(201) }, { links: ['javascript:alert(1)'] }, { links: 'x' }, { parent: undefined }, { parent: 'nope' }, { note: 'x'.repeat(2001) }]) await assert.rejects(save('sup', 'library', node('bad', 'r', x)), /name of up to|not available/);
+    await assert.rejects(edit('sup', 'library', 'r', { parent: 'r1' }), /not available/); await assert.rejects(edit('sup', 'library', 'r', { parent: 'r' }), /not available/); // không đặt vào chính nhánh của mình
+    await denied(save('mem', 'library', node('m0', 'r'))); await denied(save('mem', 'library', node('m0', 'r', ask('add', 'out', 'a')))); await denied(save('mem', 'library', node('m0', 'r', { ...ask('add', 'mem', 'a'), approvedBy: id.sup }))); await denied(edit('mem', 'library', 'r', { name: 'Mine' })); await denied(as('mem', `select public.remove_record('library','r1',null,true)`));
+    await save('mem', 'library', node('m1', 'r', ask('add', 'mem', 'a'))); await save('mem', 'library', node('m2', 'm1', ask('add', 'mem', 'b'))); // nhánh mới dưới nhánh mới của mình
+    await assert.rejects(save('out', 'library', node('o1', 'm1', ask('add', 'out', 'a'))), /not available/); await assert.rejects(save('sup', 'library', node('s1', 'm1')), /not available/); await denied(edit('out', 'library', 'm1', { name: 'x' }));
+    for (const w of ['admin', 'sup']) assert.deepEqual((await news(w)).map((n) => [n.kind, n.by, n.title]), [['lib-ask', id.mem, 'Doc m2']]); // hai đề xuất, một dòng thông báo
+    await edit('mem', 'library', 'm2', { name: 'Better', ...ask('add', 'mem', 'b2') }); await assert.rejects(answer('sup', [{ id: 'm1', at: 'a' }, { id: 'm2', at: 'b' }], true), /changed, answered/); assert.equal('ask' in (await get('library', 'm1')).data, true); // duyệt theo bản cũ thì không nhận
+    await assert.rejects(answer('sup', [{ id: 'm2', at: 'b2' }], true), /Approve that one first/); for (const w of ['mem', 'out']) await denied(answer(w, [{ id: 'm1', at: 'a' }], true));
+    await answer('sup', [{ id: 'm1', at: 'a' }, { id: 'm2', at: 'b2' }], true); const m = (await get('library', 'm2')).data; assert.deepEqual([m.name, 'ask' in m, m.approvedBy, m.updatedBy, m.by], ['Better', false, id.sup, id.mem, id.mem]);
+    assert.deepEqual((await news('mem')).map((n) => [n.kind, n.ok, n.n, n.title]), [['lib-answer', true, 2, 'Doc m1']]); assert.equal(await kinds('admin'), '');
+  });
+  await t.test('Library: đề xuất sửa, xóa, rút lại', async () => {
+    await quiet(); const e = (set, at = 'e1', who = 'mem', x = 'r1') => edit(who, 'library', x, ask('edit', who, at, set));
+    for (const set of [{}, { by: 'x' }, { name: '' }, { links: ['x'] }, { parent: 'nope' }, { parent: 'r1' }]) await denied(e(set)); await denied(edit('mem', 'library', 'r1', { ask: { kind: 'own', by: id.mem, at: 'x' } })); await denied(edit('mem', 'library', 'r1', { ask: 'x' }));
+    await e({ name: 'New name', links: ['https://a.b/new.pdf'] }); assert.equal((await get('library', 'r1')).data.name, 'Doc r1'); await denied(e({ name: 'Other' }, 'o1', 'out')); await assert.rejects(edit('sup', 'library', 'r1', { ask: undefined }), /Approve or decline/);
+    await edit('sup', 'library', 'r1', { note: 'Checked' }); await answer('admin', [{ id: 'r1', at: 'e1' }], true); let d = (await get('library', 'r1')).data; assert.deepEqual([d.name, d.note, d.links, d.approvedBy, 'ask' in d], ['New name', 'Checked', ['https://a.b/new.pdf'], id.admin, false]); // chỉ đổi phần được xin
+    await e({ name: 'No' }, 'e2'); await answer('sup', [{ id: 'r1', at: 'e2' }], false); d = (await get('library', 'r1')).data; assert.deepEqual([d.name, 'ask' in d], ['New name', false]);
+    await quiet(); await e({ name: 'Back' }, 'e3'); await denied(answer('out', [{ id: 'r1', at: 'e3' }], false)); await answer('mem', [{ id: 'r1', at: 'e3' }], false); assert.equal(await kinds('sup') + await kinds('mem'), ''); // tự rút
+    await save('mem', 'library', node('m3', 'r1', ask('add', 'mem', 'x1'))); await save('mem', 'library', node('m4', 'm3', ask('add', 'mem', 'x2'))); await answer('sup', [{ id: 'm3', at: 'x1' }], false); assert.deepEqual([(await get('library', 'm3')).deleted, (await get('library', 'm4')).deleted], [true, true]); await denied(save('mem', 'library', node('m3', 'r1', ask('add', 'mem', 'x3'))));
+    await edit('out', 'library', 'm1', ask('remove', 'out', 'd1')); await answer('sup', [{ id: 'm1', at: 'd1' }], true); assert.deepEqual([(await get('library', 'm1')).deleted, (await get('library', 'm2')).deleted, (await get('library', 'r1')).deleted], [true, true, false]); // xóa cả nhánh con
+    await save('mem', 'library', node('m5', 'r1', ask('add', 'mem', 'y1'))); assert.equal(await kinds('sup'), 'lib-ask'); await as('sup', `select public.remove_record('library','r',null,true)`); for (const x of ['r', 'r1', 'm5']) assert.equal((await get('library', x)).deleted, true, x); assert.equal(await kinds('sup'), '');
+  });
+  await t.test('sửa trên bản cũ thì báo xung đột, không báo thiếu quyền', async () => {
+    await save('sup', 'tasks', task('z', 'mem')); const old = await get('tasks', 'z'); await edit('sup', 'tasks', 'z', { end: '2026-01-08' });
+    await assert.rejects(save('mem', 'tasks', { ...old.data, title: 'Mine' }, old.version), (e) => e.code === 'PT409');
   });
   await db.close();
 });
