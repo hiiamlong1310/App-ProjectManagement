@@ -47,3 +47,10 @@ export function fileKind(s) {
 // Bỏ dấu để tìm: "lap" khớp với "lắp".
 export const plain = (s) => String(s).normalize('NFC').replace(/./gsu, (c) => c.normalize('NFD').replace(/[\u0300-\u036f]/g, '')).replace(/đ/gi, 'd').toLowerCase();
 export const clamp = (n, a, b) => Math.min(b, Math.max(a, n));
+// "An Nguyễn (Nguyễn Văn An)": phần trong ngoặc là tên đầy đủ hoặc ghi chú, chỗ hẹp chỉ hiện phần bên ngoài.
+export const bare = (name) => String(name).replace(/[(（][^)）]*[)）]?/g, ' ').replace(/\s+/g, ' ').trim() || String(name).trim();
+// Tên gọi: từ cuối của tên Việt. Từ cuối trong ngoặc cũng có mặt ở ngoài thì đó mới là tên gọi (An, không phải Nguyễn).
+export function callName(name) {
+  const words = bare(name).split(' '), full = String(name).match(/[(（]([^)）]*)/)?.[1].trim().split(/\s+/).at(-1) ?? '';
+  return words.find((w) => plain(w) === plain(full)) ?? words.at(-1);
+}

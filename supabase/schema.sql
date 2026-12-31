@@ -94,7 +94,13 @@ language sql stable set search_path = '' as $$ select to_char(now() at time zone
 
 -- Các phần member được tự sửa trong công việc của mình. Ngày và người phụ trách thì phải xin duyệt (asks). Việc nhỏ (subs) kiểm tra riêng ở subs_ok.
 create or replace function private.locked_part(p_task jsonb) returns jsonb
-language sql immutable set search_path = '' as $$ select p_task - array['title', 'priority', 'important', 'blocker', 'progress', 'status', 'note', 'links', 'asks', 'subs', 'updatedAt', 'updatedBy'] $$;
+language sql immutable set search_path = '' as $$ select p_task - array['title', 'priority', 'important', 'tags', 'blocker', 'progress', 'status', 'note', 'links', 'asks', 'subs', 'updatedAt', 'updatedBy'] $$;
+-- Thẻ (tag): tối đa 10 thẻ, mỗi thẻ 1 đến 40 ký tự, viết gì cũng được.
+create or replace function private.tags_ok(p_task jsonb) returns boolean
+language sql immutable set search_path = '' as $$
+  select case when not p_task ? 'tags' then true when jsonb_typeof(p_task -> 'tags') <> 'array' then false
+    else jsonb_array_length(p_task -> 'tags') <= 10 and not exists (select 1 from jsonb_array_elements(p_task -> 'tags') x where jsonb_typeof(x) <> 'string' or length(btrim(x #>> '{}')) not between 1 and 40) end
+$$;
 create or replace function private.is_range(p jsonb) returns boolean
 language sql immutable set search_path = '' as $$
   select coalesce(p ->> 'start' ~ '^\d{4}-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])$' and p ->> 'end' ~ '^\d{4}-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])$' and p ->> 'start' <= p ->> 'end', false)
@@ -141,12 +147,21 @@ begin
   select * into cur from public.records where coll = 'tasks' and id = p_id;
   if p_new ->> 'memberId' is distinct from p_me or length(btrim(coalesce(p_new ->> 'title', ''))) not between 1 and 200
     or coalesce(p_new ->> 'priority', 'normal') not in ('high', 'normal', 'low') or coalesce(p_new ->> 'important', 'low') not in ('high', 'low')
-    or length(coalesce(p_new ->> 'blocker', '')) > 300 or not private.subs_ok(p_new, cur.data, p_me) then return false; end if;
+    or length(coalesce(p_new ->> 'blocker', '')) > 300 or not private.tags_ok(p_new) or not private.subs_ok(p_new, cur.data, p_me) then return false; end if;
   if cur.id is null then
     return private.is_range(p_new) and coalesce(p_new ->> 'status' in ('todo', 'doing', 'blocked', 'done'), false) and not p_new ? 'answer' and private.asks_ok(p_new -> 'asks', null, p_me, private.subs_of(p_new));
   end if;
   return not cur.deleted and private.locked_part(cur.data) = private.locked_part(p_new) and private.asks_ok(p_new -> 'asks', cur.data -> 'asks', p_me, private.subs_of(p_new));
 end $$;
+
+-- Ai cũng tự đổi được tên (name) và bộ phận (role) của chính mình, không cần duyệt. Phần còn lại của bản ghi phải giữ nguyên.
+-- Quyền trong app không nằm ở đây mà ở bảng accounts, nên đổi mục này không đổi được quyền.
+create or replace function private.own_profile_ok(p_new jsonb, p_old jsonb) returns boolean
+language sql immutable set search_path = '' as $$
+  select coalesce(p_new - array['name', 'role', 'updatedAt', 'updatedBy'] = p_old - array['name', 'role', 'updatedAt', 'updatedBy']
+    and jsonb_typeof(p_new -> 'name') = 'string' and length(btrim(p_new ->> 'name')) between 1 and 200
+    and jsonb_typeof(coalesce(p_new -> 'role', '""')) = 'string' and length(coalesce(p_new ->> 'role', '')) <= 200, false)
+$$;
 
 -- ---------- Thông báo ----------
 -- Mỗi thông báo là một dòng notices của đúng một người: { id, to, kind, by, ref, at, read, ... }. ref: mã công việc, mã nhánh Library hoặc email.
@@ -349,6 +364,7 @@ begin
     ok := case p_coll
       when 'tasks' then private.member_task_ok(p_data, p_id, me.member_id)
       when 'library' then private.member_lib_ok(p_data, p_id, me.member_id)
+      when 'members' then coalesce(p_id = me.member_id, false) and private.own_profile_ok(p_data, old)
       -- Báo cáo ngày của mình, cho công việc của mình.
       when 'updates' then coalesce(p_data ->> 'memberId' = me.member_id, false)
         and (old is null or coalesce(old ->> 'memberId' = me.member_id, false))
@@ -591,7 +607,7 @@ end $$;
 -- Người chưa được duyệt hoặc bị khóa chỉ biết trạng thái của mình, không nhận thêm gì.
 create or replace function public.my_account() returns jsonb
 language sql stable security definer set search_path = '' as $$
-  select case when a.active then jsonb_build_object('email', a.email, 'role', a.role, 'memberId', a.member_id, 'schema', 4)
+  select case when a.active then jsonb_build_object('email', a.email, 'role', a.role, 'memberId', a.member_id, 'schema', 5)
       || case when a.role = 'admin' then jsonb_build_object('autoApprove', (select o.auto_approve from private.options o)) else '{}' end
     else jsonb_build_object('blocked', case when a.pending then 'pending' else 'off' end) end
   from private.my_row() a where a.email is not null

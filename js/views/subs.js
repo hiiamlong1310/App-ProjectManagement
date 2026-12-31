@@ -2,7 +2,7 @@
 import { esc } from '../util.js';
 import { store } from '../store.js';
 import { STATUSES, nameOf, subsOf, subCount, tickSub, markSubs } from '../model.js';
-import { form, quick, tagFor, tickLabel, subNote, avatar } from '../ui.js';
+import { form, quick, tagFor, tickLabel, subNote, avatar, called } from '../ui.js';
 import { canTick } from '../access.js';
 import { icon } from '../icons.js';
 
@@ -20,7 +20,7 @@ export function subBar(t) {
 }
 // Ô nhập việc nhỏ trong form. ask: người dùng phải xin mới giao được cho người khác.
 export const subsField = (t, ask) => ({ name: 'subs', label: 'Sub tasks', type: 'subs', subs: t.subs, asks: t.asks, owner: t.memberId, me: store.me, ask, hint: 'The person you chose, a supervisor or an admin must accept first. Until then the sub task stays with you.',
-  people: [['', '', ''], ...store.all('members').sort((a, b) => a.name.localeCompare(b.name, 'vi')).map((m) => [m.id, m.name, avatar(m, true)])] });
+  people: [['', '', ''], ...store.all('members').sort((a, b) => a.name.localeCompare(b.name, 'vi')).map((m) => [m.id, called(m), avatar(m, true)])] });
 
 export async function tick(id, sub, done) {
   const t = store.get('tasks', id); if (!t) return;

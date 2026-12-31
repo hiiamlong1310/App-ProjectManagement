@@ -131,6 +131,41 @@ h3{font-size:18px;font-weight:600;margin-bottom:8px}
 .seg>*+*{margin:0 -1px}
 .seg>:focus-visible{z-index:1}
 
+/* ---------- Thẻ (tag): nền trắng, viền và dấu # mang màu riêng của thẻ, để không lẫn với nhãn trạng thái ---------- */
+.hash::before,.tag::before{content:"#";margin-right:1px;color:var(--d);font-weight:600}
+.tags{display:flex;flex-wrap:wrap;align-items:center;gap:6px;min-width:0}
+.tag{display:inline-flex;align-items:center;max-width:100%;min-height:26px;padding:1px 9px;border:1px solid var(--m);border-radius:8px;background:var(--paper);box-shadow:none;color:var(--ink);font-size:13px;font-weight:500;line-height:20px;vertical-align:middle}
+.tag>span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+button.tag:hover:not(:disabled){background:var(--t);border-color:var(--d)}
+.card .tags{margin:0 0 10px}
+.duty .tags{margin:0 0 6px}
+.what .tags{margin-top:6px}
+.alone .tag{margin-left:2px}
+.chart h3 .tag{min-height:24px;margin:-2px 0 -2px 6px}
+/* Ô gắn thẻ trong form */
+.tagbox .files .tag{min-height:36px;padding:0 0 0 11px;background:var(--t);font-size:15px}
+.tagbox .files .tag button{display:grid;flex:none;place-items:center;width:32px;min-height:34px;margin-left:2px;padding:0;border:0;border-radius:7px;background:none;box-shadow:none}
+.tagbox .files .tag button:hover{background:var(--m)}
+.tagbox .files .tag .ic{width:14px;height:14px;stroke-width:2.6}
+.tagmore{display:flex;flex-wrap:wrap;gap:8px;margin-top:8px}
+.tagmore .tag{min-height:34px;padding:2px 12px;font-size:14px}
+/* Lọc theo thẻ */
+.tagset{display:flex;flex-wrap:wrap;gap:6px}
+.tagset button{display:inline-flex;align-items:center;gap:7px;max-width:100%;min-height:36px;padding:3px 11px;border-radius:99px;font-size:14px}
+.tagset .hash{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.tagset b{color:var(--soft);font-size:13px;font-weight:600;font-variant-numeric:tabular-nums}
+.tagset button:not(.more):hover:not(:disabled){background:var(--t);border-color:var(--m)}
+.tagset [aria-pressed=true],.tagset [aria-pressed=true]:hover:not(:disabled){background:var(--m);border-color:var(--d);color:var(--ink);font-weight:600}
+.tagset [aria-pressed=true] :is(b,.hash)::before,.tagset [aria-pressed=true] b{color:inherit}
+.o-tags .muted{font-size:14px}
+/* Các lựa chọn nằm phía trên nội dung: thẻ chỉ chiếm một hàng, vuốt ngang để xem thêm */
+@media(max-width:1240px){
+  .o-tags{display:flex;flex:1 1 100%;align-items:center;gap:12px}
+  .o-tags h3{min-height:0;margin:0}
+  .tagset{flex:1;flex-wrap:nowrap;padding:3px;overflow-x:auto;scrollbar-width:none}
+  .tagset button{flex:none;max-width:240px}
+}
+
 /* ---------- Các lựa chọn của màn hình: ngày, người, tỉ lệ thời gian ---------- */
 .options{display:flex;flex-wrap:wrap;gap:16px 28px;margin-bottom:24px}
 .opt h3{display:flex;align-items:center;justify-content:space-between;gap:10px;min-height:36px;margin:0 0 6px;font-size:14px;color:var(--soft)}
@@ -370,7 +405,7 @@ body.locked{display:block}
 .gate .link{justify-self:center;min-height:36px;color:var(--lilac-d);text-align:center}
 
 /* ---------- Hộp thoại và thông báo ---------- */
-dialog{width:min(580px,calc(100vw - 24px));max-height:calc(100dvh - 24px);border:0;border-radius:22px;background:var(--paper);color:var(--ink);padding:26px 28px;box-shadow:var(--shadow-up)}
+dialog{width:min(580px,calc(100vw - 24px));max-height:calc(100dvh - 24px);border:0;border-radius:22px;background:var(--paper);color:var(--ink);padding:26px 28px;scroll-padding-bottom:92px;box-shadow:var(--shadow-up)}
 dialog::backdrop{background:var(--scrim)}
 dialog[open]{animation:rise 200ms ease-out}
 @keyframes rise{from{opacity:0;transform:translateY(10px)}}
@@ -384,6 +419,7 @@ dialog h2{font-size:21px;line-height:1.3;font-weight:600;margin-bottom:18px}
 [aria-invalid=true]{border-color:var(--rose-d);background:var(--rose-t)}
 dialog.wide{width:min(700px,calc(100vw - 24px))}
 .fields .lab{display:block;font-size:14px;font-weight:500;color:var(--soft);margin-bottom:5px}
+.fields .help{display:block;margin-top:6px}
 .fixed{display:flex;align-items:center;gap:8px;min-height:44px;padding:8px 14px;border-radius:var(--r-m);background:var(--fill);overflow-wrap:anywhere;white-space:pre-line}
 .fixed>div{flex:1}
 .fixed .meter span{background:var(--paper)}
@@ -496,6 +532,10 @@ mark{background:none;color:var(--lilac-d);font-weight:600;text-decoration:underl
 .sw span{display:inline-flex;align-items:center;gap:7px}
 .sw .ic{width:18px;height:18px}
 .on .sw span{color:var(--d);font-weight:600}
+/* Cài đặt riêng của mỗi người trong Settings */
+.panel .pref{grid-column:1/-1;align-items:flex-start;margin-top:4px;padding-top:16px;border-top:1px solid var(--line)}
+.panel .pref>span{display:block;margin:1px 0 0;font-size:16px;color:var(--ink)}
+.panel .pref small{display:block;max-width:75ch;margin-top:2px;font-weight:400}
 .stuckbox>small{display:block;padding-bottom:10px}
 .reveal{display:grid;grid-template-rows:0fr;opacity:0;transition:grid-template-rows var(--glide),opacity 200ms ease-out}
 .reveal>div{overflow:hidden;margin:0 -4px;padding:0 4px}
@@ -553,6 +593,11 @@ dialog footer{position:sticky;bottom:-26px;z-index:2;display:flex;flex-wrap:wrap
 #toast{position:fixed;left:50%;bottom:28px;transform:translate(-50%,16px);background:var(--dark);color:#fff;box-shadow:var(--shadow-up);padding:12px 20px;border-radius:99px;opacity:0;pointer-events:none;transition:opacity 200ms ease-out,transform 200ms ease-out;z-index:60;width:max-content;max-width:calc(100vw - 32px)}
 #toast.on{opacity:1;transform:translate(-50%,0)}
 .empty{padding:48px 16px;text-align:center;color:var(--soft)}
+/* Người đang chọn chưa có việc: một dòng báo và nút mở cả nhóm */
+.alone{display:flex;flex-wrap:wrap;align-items:center;gap:8px 16px;margin-bottom:16px;padding:10px 12px 10px 18px;border-radius:var(--r-m);background:var(--lilac-t);color:var(--lilac-d);font-weight:500}
+#all{display:inline-flex;align-items:center;gap:8px;min-height:40px;padding:4px 14px}
+#all .ic{width:18px;height:18px}
+.person #all{margin-left:10px}
 
 /* ---------- Eisenhower: trục đứng Priority, trục ngang Important ---------- */
 .matrix{position:relative;display:grid;grid-template:minmax(260px,1fr) minmax(260px,1fr) 34px/34px minmax(0,1fr) minmax(0,1fr);gap:14px}
@@ -623,7 +668,8 @@ dialog footer{position:sticky;bottom:-26px;z-index:2;display:flex;flex-wrap:wrap
 /* Kế hoạch và thực tế */
 .hero{display:flex;flex-wrap:wrap;align-items:baseline;gap:4px 10px}
 .hero>b{font-size:48px;line-height:1.1;font-weight:600;letter-spacing:-.02em}
-.hero>span:not(.pill){color:var(--soft)}
+.hero>span:not(.pill,.tag){color:var(--soft)}
+.hero>.tag{align-self:center}
 .hero .pill{align-self:center;padding:4px 12px;font-size:14px}
 .ln::before{content:"";width:22px;border-top:3px solid var(--c-doing);border-radius:2px}
 .ln.plan::before{border-top:2px dashed var(--soft);border-radius:0}
@@ -652,6 +698,20 @@ dialog footer{position:sticky;bottom:-26px;z-index:2;display:flex;flex-wrap:wrap
 .ring mask circle{stroke:#fff;stroke-width:26;stroke-dasharray:100.5px 200px}
 .ring p{position:absolute;inset:0;display:grid;place-content:center;text-align:center;pointer-events:none}
 .ring p b{font-size:40px;line-height:1.05;font-weight:600}
+/* Có thẻ thì vòng nhỏ lại, bên dưới là mỗi thẻ một thanh với cùng bảng màu */
+.tagged .ringbox{flex:none;gap:12px 28px}
+.tagged .ring{flex-basis:150px;min-width:130px}
+.tagged .ring p b{font-size:32px}
+.tagged .ring p small{font-size:13px}
+.tagged .parts{gap:5px}
+.bytag{display:flex;flex:1;flex-direction:column;margin-top:12px;padding-top:10px;border-top:1px solid var(--line)}
+.bytag h4{display:flex;align-items:baseline;justify-content:space-between;gap:10px;margin:0 0 4px;font-size:15px;font-weight:600}
+.bytag h4 small{font-weight:400}
+.bytag .bars{--row:30px;--name:132px}
+.bytag .name{gap:0}
+.bytag .name[aria-pressed=true]{background:var(--m)}
+.bytag .stack i:has(+i[style$="--v:0.00"]+i[style$="--v:0.00"]+i[style$="--v:0.00"]+b){border-radius:0 5px 5px 0}
+.bytag>.link{align-self:flex-start;min-height:30px;font-size:14px}
 .parts{display:grid;gap:8px;min-width:150px}
 .parts li{display:grid;grid-template-columns:14px 1fr auto;align-items:center;gap:10px;font-size:15px}
 .parts i{width:14px;height:14px;border-radius:5px;background:var(--c)}
@@ -1072,6 +1132,9 @@ kbd{display:inline-block;min-width:24px;padding:0 7px;border-radius:6px;backgrou
 .fmarks button:hover:not(:disabled){background:var(--t);border-color:var(--m)}
 .fmarks [aria-pressed=true],.fmarks [aria-pressed=true]:hover:not(:disabled){background:var(--m);border-color:var(--d);color:var(--ink)}
 .fmarks [aria-pressed=true]>.ic{color:inherit}
+.fmarks [aria-pressed=true] .hash::before{color:inherit}
+.fmarks .hash{max-width:190px;overflow:hidden;text-overflow:ellipsis}
+.ht small .hash{font-style:normal;font-weight:500}
 .fbody{position:relative;flex:1;padding:8px 12px 12px;border-top:1px solid var(--line);overflow-y:auto;overscroll-behavior:contain;scrollbar-width:thin}
 .fbody h3{margin:6px 10px 4px;font-size:13px;color:var(--soft)}
 .fbody [role=group]+[role=group]{margin-top:10px}
@@ -1209,6 +1272,7 @@ kbd{display:inline-block;min-width:24px;padding:0 7px;border-radius:6px;backgrou
   .week span{display:none}
   .faces{flex-wrap:nowrap;overflow-x:auto;margin:0 -16px;padding:3px 16px;scrollbar-width:none}
   .faces button{flex:none}
+  .tagset{margin-right:-16px;padding-right:16px}
   .figures{gap:10px;margin-bottom:22px}
   .figures>div{padding:12px;column-gap:10px;border-radius:14px}
   .figures .tile{width:36px;height:36px;border-radius:10px}
@@ -1312,7 +1376,14 @@ kbd{display:inline-block;min-width:24px;padding:0 7px;border-radius:6px;backgrou
   .brief .box .plus{width:44px;min-height:44px}
   .matrix .col h3 .plus{margin-block:-9px}
   .find kbd{display:none}
-  .fmarks button{min-height:44px}
+  .fmarks button,.tagset button,.tagmore .tag{min-height:44px}
+  .tagbox .files .tag,.tagbox .files .tag button{min-height:44px}
+  .tagbox .files .tag button{width:44px}
+  .tags{gap:8px}
+  button.tag{position:relative;min-height:32px}
+  .tags button.tag::after{content:"";position:absolute;inset:-6px -4px}
+  .bytag .bars{--row:44px}
+  .bytag>.link{min-height:44px}
   .hfile{min-height:44px}
   .fkeys span,.fkeys:has(b:empty){display:none}
 }
@@ -1350,6 +1421,9 @@ kbd{display:inline-block;min-width:24px;padding:0 7px;border-radius:6px;backgrou
 @media(min-width:901px) and (max-height:820px){.matrix .col h3 small{display:none}}
 /* ---------- Full HD 1920x1080: dùng hết bề ngang ---------- */
 @media(min-width:1680px){
+  /* Menu rộng thêm một chút: hai tên hai chữ (tới cỡ mười chữ cái) nằm chung một hàng, Everyone và tên mình cũng vậy */
+  body{grid-template-columns:280px minmax(0,1fr)}
+  #opts .faces button:nth-child(-n+2){flex-basis:calc(50% - 10px);min-width:auto}
   .people{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:18px}
   .people>:only-child{grid-column:1/-1}
   .person{margin:0}
@@ -1362,6 +1436,10 @@ kbd{display:inline-block;min-width:24px;padding:0 7px;border-radius:6px;backgrou
   .report{--row:clamp(21px,(50dvh - 243px)/var(--rows),36px);grid-template-columns:5fr 3.4fr 4fr;grid-auto-rows:minmax(min-content,1fr);min-height:calc(100dvh - 131px)}
   .chart,.c-plan{grid-column:auto;order:0}
   .ring{flex-basis:clamp(170px,50dvh - 285px,240px)}
+  .tagged .ring{flex-basis:clamp(112px,25dvh - 118px,150px);min-width:112px}
+  .bytag .bars{--row:clamp(24px,(50dvh - 330px)/6,30px)}
   .halves{display:grid;grid-template-columns:minmax(0,1.9fr) minmax(0,1fr);gap:20px;align-items:start}
+  .halves .me:not(.project){grid-template-columns:auto minmax(0,1fr)}
+  .halves .me:not(.project) .acts{grid-column:1/-1}
 }
 @media(prefers-reduced-motion:reduce){*,::before,::after{transition:none!important;animation:none!important}}

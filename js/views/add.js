@@ -2,11 +2,12 @@
 import { esc, today, addDays, diffDays, dates, dm, newId } from '../util.js';
 import { store } from '../store.js';
 import { STATUSES, PRIORITIES, IMPORTANCE, levelOf, nameOf, subsOf, newSub, fromSubs } from '../model.js';
-import { avatar, pill, message, toast, flash } from '../ui.js';
-import { isManager, canUpdate, hasNew } from '../access.js';
+import { avatar, pill, message, toast, flash, tagPill } from '../ui.js';
+import { isManager, canUpdate, hasNew, hasTags } from '../access.js';
+import { tagsOf } from '../tags.js';
 import { icon } from '../icons.js';
 import { float, floating, replace, closeFloat } from '../pickers.js';
-import { ui, newTask, editTask, createTask, created } from './tasks.js';
+import { ui, newTask, editTask, createTask, created, tagNow } from './tasks.js';
 import { showSubs } from './subs.js';
 import { QUADS } from './matrix.js';
 import { addDoc, editDoc, docName } from './library.js';
@@ -14,15 +15,15 @@ import { addDoc, editDoc, docName } from './library.js';
 const nameOfPerson = (id) => store.get('members', id)?.name ?? 'Unassigned';
 // Thuộc tính của việc mới. Trả về [tiêu đề khung, thuộc tính].
 function taskFrom(kind, id) {
-  const now = today(), base = { memberId: ui.member || store.me, status: 'todo', start: now, end: addDays(now, 1), priority: 'normal', important: 'low' };
+  const now = today(), base = { memberId: ui.member || store.me, status: 'todo', start: now, end: addDays(now, 1), priority: 'normal', important: 'low', tags: hasTags() && ui.tab !== 'today' && tagNow() ? [tagNow()] : [] }; // đang lọc theo thẻ thì việc mới có sẵn thẻ đó
   if (kind === 'status') return [`Add to ${nameOf(STATUSES, id)}`, { ...base, status: id, end: id === 'done' ? now : base.end }];
   if (kind === 'quad') { const q = QUADS.find((x) => x.key === id); return [`Add to ${q.name}`, { ...base, priority: q.priority, important: q.important }]; }
   if (kind === 'who') { const day = ui.tab === 'today' ? ui.day : now, next = addDays(day, 1); return [id ? `New task for ${nameOfPerson(id)}` : 'New task without an assignee', { ...base, memberId: id, start: day, end: next > now ? next : now }]; }
-  // Giống một công việc: cùng người, ngày và mức ưu tiên. Việc gốc đã quá hạn thì giữ số ngày nhưng tính từ hôm nay, để việc mới không trễ ngay khi vừa tạo.
+  // Giống một công việc: cùng người, ngày, mức ưu tiên và thẻ. Việc gốc đã quá hạn thì giữ số ngày nhưng tính từ hôm nay, để việc mới không trễ ngay khi vừa tạo.
   const t = store.get('tasks', id), old = t.end < now, own = isManager() || t.memberId ? t.memberId : store.me;
-  return [`Add next to “${t.title}”`, { ...base, memberId: own, status: t.status === 'doing' ? 'doing' : 'todo', start: old ? now : t.start, end: old ? addDays(now, Math.max(0, diffDays(t.start, t.end))) : t.end, priority: levelOf(PRIORITIES, t.priority), important: levelOf(IMPORTANCE, t.important) }];
+  return [`Add next to “${t.title}”`, { ...base, memberId: own, status: t.status === 'doing' ? 'doing' : 'todo', start: old ? now : t.start, end: old ? addDays(now, Math.max(0, diffDays(t.start, t.end))) : t.end, priority: levelOf(PRIORITIES, t.priority), important: levelOf(IMPORTANCE, t.important), tags: hasTags() ? tagsOf(t) : [] }];
 }
-const facts = (p) => `<span class="fact">${avatar(store.get('members', p.memberId), true)}${esc(nameOfPerson(p.memberId))}</span><span class="fact">${icon('calendar')}${dates(p.start, p.end)}</span>${p.status === 'todo' ? '' : pill(p.status, nameOf(STATUSES, p.status))}${p.priority === 'high' ? pill('t-butter mark', 'High priority', 'flag') : ''}${p.important === 'high' ? pill('t-lilac mark', 'Important', 'star') : ''}`;
+const facts = (p) => `<span class="fact">${avatar(store.get('members', p.memberId), true)}${esc(nameOfPerson(p.memberId))}</span><span class="fact">${icon('calendar')}${dates(p.start, p.end)}</span>${p.status === 'todo' ? '' : pill(p.status, nameOf(STATUSES, p.status))}${p.priority === 'high' ? pill('t-butter mark', 'High priority', 'flag') : ''}${p.important === 'high' ? pill('t-lilac mark', 'Important', 'star') : ''}${p.tags.map(tagPill).join('')}`;
 
 let from = ''; // mã của nút đang mở khung
 export function openAdd(b) {

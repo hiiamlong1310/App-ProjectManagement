@@ -12,7 +12,10 @@ export const hasExtras = () => isManager() || access.schema >= 3;
 export const canCreate = () => isManager() || hasRequests();
 // Bản 4 thêm việc nhỏ, Library và thông báo. Dữ liệu mẫu và thư mục trên máy không có đăng nhập nên luôn dùng được.
 export const hasNew = () => !access.email || access.schema >= 4;
-export const oldDatabase = () => isAdmin() && !!access.email && !(access.schema >= 4);
+// Bản 5 cho mỗi người tự đổi tên và bộ phận của mình trong Settings, không cần duyệt, và cho Member gắn thẻ (tag) vào việc của mình.
+export const canRename = () => isManager() || access.schema >= 5;
+export const hasTags = canRename;
+export const oldDatabase = () => isAdmin() && !!access.email && !(access.schema >= 5);
 export const canUpdate = (task) => isManager() || (!!access.memberId && task?.memberId === access.memberId);
 // Người giữ một việc nhỏ đánh dấu xong được, dù công việc là của người khác.
 export const canTick = (task, sub) => canUpdate(task) || (!!access.memberId && sub.memberId === access.memberId);

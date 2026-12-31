@@ -7,11 +7,12 @@ export class Store extends EventTarget {
   adapter = null; me = ''; problems = []; lastSync = null;
   #data = Object.fromEntries(COLLECTIONS.map((c) => [c, new Map()]));
   #writes = 0; #busy = null;
-  async use(adapter) {
+  // ready: chạy ngay khi có dữ liệu, trước lần vẽ đầu tiên. Dùng để ghi nhận ai đang dùng app.
+  async use(adapter, ready) {
     // Chỉ đổi nơi lưu khi đã đọc được, tránh trộn dữ liệu của hai nơi.
     if (this.#busy) await this.#busy.catch(() => {});
     const loaded = await this.#read(adapter);
-    this.adapter = adapter; this.#apply(loaded);
+    this.adapter = adapter; this.#apply(loaded); ready?.();
     this.dispatchEvent(new Event('change'));
   }
   async #read(adapter) { return Promise.all(COLLECTIONS.map((c) => (c === 'notices' && !adapter.readNotices ? { records: [], problems: [] } : adapter.list(c)))); }

@@ -2,12 +2,15 @@
 import { dm, today, addDays, diffDays, isDate, fileKind } from './util.js';
 import { STATUSES, nameOf, isLate, subsOf } from './model.js';
 import { linksOf } from './tree.js';
+import { tagsOf, tagKey } from './tags.js';
 
 // Bỏ dấu cả chuỗi một lần: nhanh, nhưng độ dài có thể đổi nên muốn tô chữ thì dùng parts() ở dưới.
 const flat = (s) => String(s ?? '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/đ/gi, 'd').toLowerCase();
 const CUT = /[^\p{L}\p{N}\p{M}]+/u, LETTER = /[\p{L}\p{N}\p{M}]/u;
 const key = (s) => flat(s).split(CUT).filter(Boolean).join(' '); // chỉ còn các từ, cách nhau một dấu cách
 export const wordsOf = (text) => [...new Set(key(text).split(' ').filter(Boolean))].slice(0, 8);
+// Các từ gõ liền sau dấu #: chỉ tìm trong thẻ.
+const hashOf = (text) => new Set([...flat(text).matchAll(/#([\p{L}\p{N}]+)/gu)].map((m) => m[1]));
 // Vị trí của một từ: ưu tiên chỗ bắt đầu một từ. Mới gõ 1-2 chữ thì chỉ tính chỗ bắt đầu, để không khớp tràn lan.
 function spot(s, w) {
   let any = -1;
@@ -15,7 +18,7 @@ function spot(s, w) {
   return any < 0 || w.length < 3 ? null : [any, false];
 }
 
-/* ---------- Gom dữ liệu. n, w, p, f: chữ đã bỏ dấu của tên, người (tài liệu: loại file), nơi chứa và các nhãn (trạng thái, hạn...) ---------- */
+/* ---------- Gom dữ liệu. n, w, g, p, f: chữ đã bỏ dấu của tên, người (tài liệu: loại file), thẻ, nơi chứa và các nhãn (trạng thái, hạn...) ---------- */
 // unit: một phần việc của một người, giống cách tính ở Report: công việc, và việc nhỏ giao cho người khác. Bộ lọc chỉ xét những dòng này.
 export function collect({ tasks, updates = [], docs = [], places = [], person = () => null, me = '', day = today() }) {
   const called = (id) => person(id)?.name ?? '', said = new Map(), out = [];
@@ -24,7 +27,7 @@ export function collect({ tasks, updates = [], docs = [], places = [], person = 
   const labels = (x) => `${nameOf(STATUSES, x.status)} ${x.status === 'todo' ? 'todo' : ''} ${isLate(x, day) ? 'overdue late' : ''} ${isDate(x.end) ? `due ${dm(x.end)} ${{ 0: 'today', 1: 'tomorrow' }[diffDays(day, x.end)] ?? ''}` : ''} ${me && x.who === me ? 'me my mine' : ''}`;
   for (const t of tasks) {
     const x = { kind: 'task', id: t.id, t, title: t.title, who: t.memberId, status: t.status, end: t.end, unit: true, mine: !!me && t.memberId === me };
-    out.push(Object.assign(x, { n: key(t.title), w: key(called(t.memberId) || 'Unassigned'), p: '', f: key(`${labels(x)} ${t.priority === 'high' ? 'high priority' : ''} ${t.important === 'high' ? 'important' : ''} ${Object.keys(t.asks ?? {}).length ? 'waiting for approval' : ''}`),
+    out.push(Object.assign(x, { n: key(t.title), w: key(called(t.memberId) || 'Unassigned'), g: key(tagsOf(t).join(' ')), tags: tagsOf(t).map(tagKey), p: '', f: key(`${labels(x)} ${t.priority === 'high' ? 'high priority' : ''} ${t.important === 'high' ? 'important' : ''} ${Object.keys(t.asks ?? {}).length ? 'waiting for approval' : ''}`),
       more: () => [['Blocked', t.status === 'blocked' && t.blocker], ['Note', t.note], ...(said.get(t.id) ?? []).sort((a, b) => (a.date < b.date ? 1 : -1)).flatMap((u) => [[dm(u.date), u.done], [`${dm(u.date)}, issue`, u.issue], ...files(u)]), ...files(t)] }));
     for (const s of subsOf(t)) {
       const other = s.memberId && s.memberId !== t.memberId ? s.memberId : '', y = { kind: 'sub', id: s.id, t, sub: s, title: s.title, who: other || t.memberId, status: s.done || t.status === 'done' ? 'done' : t.status === 'todo' ? 'todo' : 'doing', end: s.end || t.end, unit: !!other };
@@ -38,14 +41,15 @@ export function collect({ tasks, updates = [], docs = [], places = [], person = 
 // Ghi chú, tên file và báo cáo ngày chỉ được bỏ dấu khi cần tới, rồi giữ lại cho lần gõ sau.
 const deep = (x) => (x.m ??= (x.more?.() ?? []).filter(([, v]) => v).map(([label, v]) => [label, String(v), flat(v)]));
 
-/* ---------- Chấm điểm: mọi từ đều phải có mặt. Tên > người > nhãn > nơi chứa > ghi chú ---------- */
-const POINTS = { n: [10, 7], w: [8, 5], f: [6, 0], p: [5, 4] }, LESS = { sub: .4, doc: 6 }; // cùng khớp như nhau thì công việc đứng trước tài liệu
-function rate(x, words) {
+/* ---------- Chấm điểm: mọi từ đều phải có mặt. Tên > người, thẻ > nhãn > nơi chứa > ghi chú ---------- */
+const POINTS = { n: [10, 7], w: [8, 5], g: [8, 5], f: [6, 0], p: [5, 4] }, LESS = { sub: .4, doc: 6 }; // cùng khớp như nhau thì công việc đứng trước tài liệu
+function rate(x, words, hash) {
+  if (hash.size && (!x.g || [...hash].some((w) => !spot(x.g, w)?.[1]))) return null;
   if (x.kind === 'go') return words.every((w) => spot(x.n, w)?.[1]) ? { pts: -100 } : null;
   let sum = 0, own = x.kind === 'task', why = null;
   for (const w of words) {
     let best = 0;
-    for (const k in POINTS) { const at = spot(x[k], w), v = at ? POINTS[k][at[1] ? 0 : 1] : 0; if (v > best) best = v; if (v && (k === 'n' || k === 'w')) own = true; }
+    for (const k in POINTS) { const at = x[k] && spot(x[k], w), v = at ? POINTS[k][at[1] ? 0 : 1] : 0; if (v > best) best = v; if (v && (k === 'n' || k === 'w')) own = true; }
     if (!best) { const m = deep(x).find(([, , s]) => spot(s, w)); if (!m) return null; best = 3; own = true; why ??= m; }
     sum += best;
   }
@@ -65,9 +69,9 @@ function slips(w, t) {
 }
 // Gõ nhầm bao nhiêu chữ so với từ gần nhất. Từ dài được nhầm hai chữ, từ ngắn một, quá mức đó thì coi như không khớp.
 const miss = (s, w) => { if (spot(s, w)) return 0; const least = w.length < 4 ? 9 : Math.min(9, ...s.split(' ').filter((t) => t[0] === w[0] && t.length > 2).map((t) => slips(w, t))); return least > (w.length > 7 ? 2 : 1) ? Infinity : least; };
-function guess(x, words) {
-  if (x.kind === 'go') return null;
-  const sum = words.reduce((n, w) => n + Math.min(miss(x.n, w), miss(x.w, w)), 0); return sum < Infinity ? { pts: -sum - (LESS[x.kind] ?? 0) / 10 } : null;
+function guess(x, words, hash) {
+  if (x.kind === 'go' || (hash.size && !x.g)) return null;
+  const sum = words.reduce((n, w) => n + (hash.has(w) ? miss(x.g, w) : Math.min(miss(x.n, w), miss(x.w, w), x.g ? miss(x.g, w) : Infinity)), 0); return sum < Infinity ? { pts: -sum - (LESS[x.kind] ?? 0) / 10 } : null;
 }
 
 /* ---------- Bộ lọc bấm sẵn và tìm ---------- */
@@ -81,21 +85,22 @@ export const MARKS = [
   ['done', 'Done', 'check', 'mint', (x) => x.status === 'done'],
 ];
 const TEST = Object.fromEntries(MARKS.map(([k, , , , test]) => [k, test]));
-const fits = (x, who, marks, day) => (who === null && !marks.length) || (x.unit && (who === null || x.who === who) && marks.every((k) => TEST[k](x, day)));
+const fits = (x, who, marks, tags, day) => (who === null && !marks.length && !tags.length) || (x.unit && (who === null || x.who === who) && marks.every((k) => TEST[k](x, day)) && tags.every((k) => x.tags?.includes(k)));
 const early = (a, b) => ((a.end ?? '') < (b.end ?? '') ? -1 : (a.end ?? '') > (b.end ?? '') ? 1 : 0);
 // Chưa xong đứng trước và gần hạn trước; đã xong thì mới nhất trước.
 export const byDue = (a, b) => { const x = a.status === 'done', y = b.status === 'done'; return x - y || (x ? early(b, a) : early(a, b)); };
 
-// who: mã một người, '' là việc chưa giao, null là mọi người. marks: mã các bộ lọc đang bật.
-// Trả về { rows, guess, marks }: rows đã xếp thứ tự; guess: không có kết quả đúng nên đây là các tên gần giống; marks: mỗi bộ lọc sẽ còn bao nhiêu dòng.
-export function query(items, { text = '', who = null, marks = [], day = today() } = {}) {
-  const words = wordsOf(text), free = who === null && !marks.length;
-  const match = (test) => (words.length ? items.map((x) => { const r = test(x, words); return r && { ...x, ...r }; }).filter(Boolean) : items.filter((x) => x.unit));
+// who: mã một người, '' là việc chưa giao, null là mọi người. marks: mã các bộ lọc đang bật. tags: các thẻ đang chọn (dạng tagKey).
+// Trả về { rows, guess, marks, tags }: rows đã xếp thứ tự; guess: không có kết quả đúng nên đây là các tên gần giống; marks, tags: mỗi bộ lọc, mỗi thẻ sẽ còn bao nhiêu dòng.
+export function query(items, { text = '', who = null, marks = [], tags = [], day = today() } = {}) {
+  const words = wordsOf(text), hash = hashOf(text), free = who === null && !marks.length && !tags.length;
+  const match = (test) => (words.length ? items.map((x) => { const r = test(x, words, hash); return r && { ...x, ...r }; }).filter(Boolean) : items.filter((x) => x.unit));
   let found = match(rate), guessed = false;
   if (words.length && !found.length) { found = match(guess); guessed = found.length > 0; }
-  const count = Object.fromEntries(MARKS.map(([k]) => [k, found.filter((x) => fits(x, who, [...new Set([...marks, k])], day)).length]));
-  const rows = (free ? found : found.filter((x) => fits(x, who, marks, day))).sort((a, b) => (words.length ? b.pts - a.pts || (b.mine ?? 0) - (a.mine ?? 0) : 0) || byDue(a, b));
-  return { rows, guess: guessed, marks: count };
+  const count = Object.fromEntries(MARKS.map(([k]) => [k, found.filter((x) => fits(x, who, [...new Set([...marks, k])], tags, day)).length])), each = {};
+  for (const x of found) if (x.tags?.length && fits(x, who, marks, tags, day)) for (const k of new Set(x.tags)) each[k] = (each[k] ?? 0) + 1;
+  const rows = (free ? found : found.filter((x) => fits(x, who, marks, tags, day))).sort((a, b) => (words.length ? b.pts - a.pts || (b.mine ?? 0) - (a.mine ?? 0) : 0) || byDue(a, b));
+  return { rows, guess: guessed, marks: count, tags: each };
 }
 
 /* ---------- Tô chữ ---------- */

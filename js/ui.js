@@ -1,9 +1,10 @@
-import { esc, num, clamp, splitLinks, safeLink, dm, newId, today } from './util.js';
+import { esc, num, clamp, splitLinks, safeLink, dm, newId, today, bare, callName } from './util.js';
 import { store } from './store.js';
 import { icon } from './icons.js';
 import { canCreate, isManager, hasNew } from './access.js';
-import { closeFloat, suggest, dateRange, linkBoxes, fileBox, progressBar, blockedSwitch, personPick, duo, subRows, tickRows } from './pickers.js';
+import { closeFloat, suggest, dateRange, linkBoxes, tagBoxes, fileBox, progressBar, blockedSwitch, personPick, duo, subRows, tickRows } from './pickers.js';
 import { subsOf, newSub } from './model.js';
+import { tagsOf, tagTone } from './tags.js';
 
 const $ = (id) => document.getElementById(id);
 let toastTimer;
@@ -23,9 +24,19 @@ export const pill = (tone, label, ic = '') => `<span class="pill ${esc(tone)}">$
 export const meter = (v) => { const p = clamp(num(v), 0, 100); return `<div class="meter" style="--p:${p}"><span><i></i></span><b>${p}%</b></div>`; };
 export const figure = (tone, ic, label, value) => `<div class="${tone}"><span class="tile">${icon(ic)}</span><dt>${esc(label)}</dt><dd>${esc(value)}</dd></div>`;
 const TONES = ['lilac', 'peach', 'blue', 'mint', 'butter', 'rose'];
-// Mỗi người giữ một màu cố định tính từ mã, nên không đổi khi thêm bớt người. Tên Việt: lấy chữ đầu của tên gọi.
-const face = (m) => [m?.id ? TONES[[...m.id].reduce((s, c) => s + c.charCodeAt(0), 0) % TONES.length] : 'slate', [...(m?.id ? m.name.trim().split(/\s+/).at(-1) : '')][0]?.toLocaleUpperCase('vi') ?? '?'];
+// Mỗi người giữ một màu cố định tính từ mã, nên không đổi khi thêm bớt người. Chữ bên trong là chữ đầu của tên gọi.
+const face = (m) => [m?.id ? TONES[[...m.id].reduce((s, c) => s + c.charCodeAt(0), 0) % TONES.length] : 'slate', [...(m?.id ? callName(m.name) : '')][0]?.toLocaleUpperCase('vi') ?? '?'];
 export const avatar = (m, small = false) => { const [tone, letter] = face(m); return `<span class="av${small ? ' sm' : ''} t-${tone}" aria-hidden="true">${esc(letter)}</span>`; };
+
+// Tên ở các chỗ chọn người và chỗ hẹp: bỏ phần trong ngoặc. Bỏ đi mà trùng với người khác thì giữ nguyên để còn phân biệt được.
+export const called = (m) => { const n = bare(m.name); return n !== m.name && store.all('members').some((x) => x.id !== m.id && bare(x.name) === n) ? m.name : n; };
+
+// Thẻ của công việc. Trên thẻ công việc thì bấm được: mở khung tìm với đúng thẻ đó.
+export const tagPill = (name) => `<span class="tag ${tagTone(name)}"><span>${esc(name)}</span></span>`;
+export function tagRow(t, max = 4) {
+  const l = tagsOf(t), rest = l.slice(max); if (!l.length) return '';
+  return `<p class="tags">${l.slice(0, max).map((n, i) => `<button type="button" id="tg-${esc(t.id)}-${i}" class="tag ${tagTone(n)}" data-act="tag" data-n="${esc(n)}" aria-label="Find tasks with the tag ${esc(n)}" title="Find tasks with this tag"><span>${esc(n)}</span></button>`).join('')}${rest.length ? `<small title="${esc(rest.map((n) => `#${n}`).join(', '))}">+${rest.length}</small>` : ''}</p>`;
+}
 
 export const linkList = (links) => { const ok = (Array.isArray(links) ? links : []).map(safeLink).filter(Boolean); return ok.length ? `<span class="links">${ok.map((u) => fileBox(u)).join('')}</span>` : ''; };
 export const linkProblem = (text) => (splitLinks(text).every(safeLink) ? '' : 'Each link must start with https:// or http://');
@@ -47,7 +58,7 @@ export function subNote(s, owner, to) {
 /* Các ô riêng của form công việc; phần tương tác ở pickers.js. */
 const wrap = (f, body, cls = '', attr = '') => `<div class="fld${cls && ` ${cls}`}${f.half ? ' half' : ''}"${attr}><span class="lab" id="l-${f.name}">${esc(f.label)}</span>${body}</div>`;
 const KIT = {
-  person: [(f) => { const chip = (hide) => ([v, l]) => `<label class="who"${hide ? ' hidden' : ''}><input type="radio" name="${f.name}" value="${esc(v)}"${v === String(f.value ?? '') ? ' checked' : ''}><span>${avatar(store.get('members', v), true)}${esc(l)}</span></label>`;
+  person: [(f) => { const chip = (hide) => ([v, l]) => { const m = store.get('members', v); return `<label class="who"${hide ? ' hidden' : ''}><input type="radio" name="${f.name}" value="${esc(v)}"${v === String(f.value ?? '') ? ' checked' : ''}><span${m && !l.startsWith(m.name) ? ` title="${esc(m.name)}"` : ''}>${avatar(m, true)}${esc(l)}</span></label>`; };
     return `<div class="fld" role="radiogroup" aria-labelledby="l-${f.name}"><span class="lab" id="l-${f.name}">${esc(f.label)}</span><div class="whos">${f.options.map(chip()).join('')}${f.more.map(chip(true)).join('')}${f.more.length ? `<button type="button" class="more">+${f.more.length} more</button>` : ''}</div>${f.hint ? `<p class="tip" id="h-${f.name}" hidden>${esc(f.hint)}</p>` : ''}</div>`; }, personPick],
   dates: [(f) => `<div class="fld dates" data-gap="${f.gap ?? 1}" data-first="${esc(f.ask?.[0] ?? 'start date')}" data-last="${esc(f.ask?.[1] ?? 'due date (CP)')}"><div class="pair">${[['start', f.label], ['end', f.label2]].map(([k, l]) => `<div><span class="lab" id="l-${k}">${esc(l)}</span><button type="button" class="datebox" data-part="${k}" aria-haspopup="dialog" aria-expanded="false" aria-labelledby="l-${k} v-${k}">${icon('calendar')}<b id="v-${k}"></b></button><input type="hidden" name="${k}" value="${esc(f[k])}"></div>`).join('')}</div><div class="cal float" role="dialog" aria-label="Choose dates" hidden></div></div>`, dateRange],
   duo: [(f) => wrap(f, `<div class="duo t-${f.tone}">${f.options.map(([v, l], i) => `<label><input type="radio" name="${f.name}" value="${v}"${v === f.value ? ' checked' : ''}><span>${i ? icon(f.icon) : ''}${esc(l)}</span></label>`).join('')}</div>`, '', ` role="radiogroup" aria-labelledby="l-${f.name}"`), duo],
@@ -56,6 +67,8 @@ const KIT = {
   // Việc nhỏ. people: [mã, tên, ảnh]; asks: yêu cầu giao việc đang chờ; ask: người dùng phải xin mới giao được cho người khác.
   subs: [(f) => `<div class="fld subbox" role="group" aria-labelledby="l-subs"><span class="lab" id="l-subs">${esc(f.label)}<output></output></span><input type="hidden" name="subs"><ul hidden></ul><div class="subadd">${icon('plus')}<input class="entry" id="f-sub" maxlength="200" placeholder="Add a sub task, then press Enter" autocomplete="off" aria-label="Add a sub task"></div><p class="tip" hidden>${esc(f.hint ?? '')}</p></div>`, (box, form, f) => subRows(box, form, { ...f, value: subsOf(f), make: (title) => newSub(newId('s'), title) })],
   ticks: [(f) => `<div class="fld tickbox" role="group" aria-labelledby="l-${f.name}"><span class="lab" id="l-${f.name}">${esc(f.label)}<output></output></span><input type="hidden" name="${f.name}"><ul class="subs">${subsOf(f).map((s) => `<li>${tickLabel(s, `value="${esc(s.id)}"${f.on(s) ? ' checked' : ''}`)}${subNote(s, f.owner)}</li>`).join('')}</ul></div>`, tickRows],
+  // Thẻ: gõ tùy ý, thẻ hay dùng hiện sẵn bên dưới để bấm. use: các thẻ đang dùng trong dự án.
+  tags: [(f) => `<div class="fld tagbox"><label class="lab" for="f-tag">${esc(f.label)}</label><input type="hidden" name="tags"><div class="files"><input class="entry" id="f-tag" maxlength="200" autocomplete="off" enterkeyhint="enter"></div><div class="tagmore" role="group" aria-label="Tags used before"></div></div>`, tagBoxes],
   links: [(f) => `<div class="fld linkbox"><label class="lab" for="f-link">${esc(f.label)}</label><input type="hidden" name="${f.name}" value="${esc((f.value ?? []).join('\n'))}"><div class="files"><input class="entry" id="f-link" inputmode="url" autocomplete="off" aria-describedby="h-link"></div><p class="tip" id="h-link" role="alert" hidden>This is not a link. Paste an address that starts with https://${f.find ? ', or choose a document from the list' : ''}</p></div>`, linkBoxes],
 };
 function field(f) {
@@ -68,6 +81,7 @@ function field(f) {
   if (f.type === 'select') input = `<select ${a}>${options(f.options, f.value)}</select>`;
   else if (f.type === 'area') input = `<textarea ${a} rows="${f.rows ?? 3}" maxlength="${f.max ?? 2000}">${esc(f.value)}</textarea>`;
   else input = `<input type="${f.type ?? 'text'}" ${a} value="${esc(f.value)}"${f.type === 'number' ? ` min="${f.min ?? 0}" step="${f.step ?? 1}" inputmode="decimal"` : ' maxlength="200"'}>`;
+  if (f.help) return `<div><label><span>${esc(f.label)}</span>${input.replace(' ', ` aria-describedby="h-${f.name}" `)}</label><small class="help" id="h-${f.name}">${esc(f.help)}</small></div>`;
   return `<label class="${f.half ? 'half' : ''}"><span>${esc(f.label)}</span>${input}</label>`;
 }
 export function closeDialog() { $('dlg').close(); }
@@ -86,7 +100,7 @@ export function form({ title, fields, onSave, onDelete, saveLabel = 'Save', done
     <footer>${onDelete ? `<button type="button" class="danger" data-del>${esc(del[0])}</button>` : ''}<button type="button" data-close>${onSave ? esc(cancel) : 'Close'}</button>${onSave ? `<button class="primary">${esc(saveLabel)}</button>` : ''}</footer></form>`;
   const f = dlg.querySelector('form'), err = f.querySelector('.err');
   fields.forEach((x) => { if (x.names) suggest(f.elements[x.name], x.names); });
-  for (const [type, cls] of [['person', '.whos'], ['dates', '.dates'], ['duo', '.duo'], ['progress', '.prog'], ['blocked', '.stuckbox'], ['links', '.linkbox'], ['subs', '.subbox'], ['ticks', '.tickbox']]) f.querySelectorAll(cls).forEach((box) => KIT[type][1](box, f, fields.find((x) => x.type === type)));
+  for (const [type, cls] of [['person', '.whos'], ['dates', '.dates'], ['duo', '.duo'], ['progress', '.prog'], ['blocked', '.stuckbox'], ['links', '.linkbox'], ['tags', '.tagbox'], ['subs', '.subbox'], ['ticks', '.tickbox']]) f.querySelectorAll(cls).forEach((box) => KIT[type][1](box, f, fields.find((x) => x.type === type)));
   const run = async (fn, done) => {
     err.textContent = ''; const btns = [...f.querySelectorAll('footer button')]; btns.forEach((b) => { b.disabled = true; });
     try { await fn(); dlg.close(); if (done) toast(done); } catch (e) {

@@ -6,7 +6,7 @@ import { DemoAdapter } from './adapters/demo.js';
 import { FolderAdapter, folderSupported, pickFolder, rememberFolder, recallFolder, forgetFolder } from './adapters/folder.js';
 import { GraphAdapter, signIn } from './adapters/graph.js';
 import { SupabaseAdapter } from './adapters/supabase.js';
-import { toast, message, quick, calm } from './ui.js';
+import { toast, message, quick, calm, called } from './ui.js';
 import { access, canCreate, isManager, hasNew } from './access.js';
 import * as auth from './auth.js';
 import { gate } from './views/login.js';
@@ -19,9 +19,10 @@ import * as L from './views/library.js';
 import { openAdd } from './views/add.js';
 import { showSubs, tick } from './views/subs.js';
 import { updateBell, unread, popups } from './views/bell.js';
-import { openSearch, setPlaces } from './views/search.js';
+import { openSearch, setPlaces, searchTag } from './views/search.js';
 import { pickDay, closeFloat, replace } from './pickers.js';
 import { remember } from './views/drag.js';
+import { tagKey } from './tags.js';
 
 // Có cấu hình Supabase thì bắt buộc đăng nhập. Bản offline mở từ ổ đĩa không có mạng nên không dùng.
 const team = !!cfg.supabase?.url && location.protocol !== 'file:';
@@ -84,21 +85,22 @@ function badge(link, n) {
   if (b) { if (n) { b.textContent = n; b.setAttribute('aria-label', `, ${n} waiting for your approval`); } else b.remove(); }
 }
 function header(error) {
+  const me = store.adapter && store.get('members', access.memberId);
   badge(todayLink, T.toDecide().length); badge(docsLink, L.docsToDecide()); updateBell();
   document.title = `${unread() ? `(${unread()}) ` : ''}${VIEWS[current()][0]} | ${store.project.name}`;
   create.hidden = !store.adapter || !canCreate(); seek.hidden = !store.adapter;
   conn.className = error ? 'bad' : store.adapter?.kind ?? '';
   mark(conn, current() === 'data');
-  document.getElementById('conn-text').textContent = error ? 'Disconnected' : store.adapter?.kind === 'demo' ? 'Sample data' : team ? (D.waiting() ? `${D.waiting()} to approve` : store.get('members', access.memberId)?.name ?? access.email) : store.problems.length ? 'Files need checking' : 'Connected';
+  document.getElementById('conn-text').textContent = error ? 'Disconnected' : store.adapter?.kind === 'demo' ? 'Sample data' : team ? (D.waiting() ? `${D.waiting()} to approve` : me ? called(me) : access.email) : store.problems.length ? 'Files need checking' : 'Connected';
   conn.title = error ? message(error) : store.adapter?.label ?? '';
 }
 async function connect(adapter, after) {
   D.ui.note = '';
-  try { await store.use(adapter); setMe(readMe()); await after?.(); toast('Connected'); } catch (e) { if (e.name !== 'AbortError') D.ui.note = message(e); }
+  try { await store.use(adapter, () => setMe(readMe())); await after?.(); toast('Connected'); } catch (e) { if (e.name !== 'AbortError') D.ui.note = message(e); }
   render();
 }
 const readMe = () => { try { return localStorage.getItem(`pm-me-${store.adapter.kind}`) ?? ''; } catch { return ''; } };
-function setMe(id) { store.me = store.get('members', id) ? id : ''; try { localStorage.setItem(`pm-me-${store.adapter.kind}`, store.me); } catch { /* bỏ qua */ } }
+function setMe(id) { store.me = store.get('members', id) ? id : ''; try { localStorage.setItem(`pm-me-${store.adapter.kind}`, store.me); } catch { /* bỏ qua */ } T.goHome(); }
 async function openFolder(handle) {
   if ((await handle.requestPermission({ mode: 'readwrite' })) !== 'granted') { D.ui.note = 'You have not allowed the app to write to the folder.'; render(); return; }
   await connect(new FolderAdapter(handle), async () => { D.ui.waiting = null; await rememberFolder(handle).catch(() => {}); });
@@ -120,9 +122,10 @@ const actions = {
   doc: (d) => L.pickDoc(d.id), 'doc-go': (d) => L.goDoc(d.id), 'doc-fold': (d) => L.foldDoc(d.id), 'doc-all': (d) => L.foldAll(!!d.n), 'doc-zoom': (d) => L.zoomDoc(Number(d.n)), 'doc-edit': (d) => L.editDoc(d.id), 'doc-close': () => L.closeDoc(),
   'doc-decide': (d, b) => { b.parentElement.querySelectorAll('button').forEach((x) => { x.disabled = true; }); return L.decideDocs(d.items, !!d.n); },
   who: (d) => { T.ui.member = d.id; render(); }, focus: (d) => { T.ui.member = T.ui.member === d.id ? '' : d.id; render(); }, mark: (d) => toggleMark(d.id, d.n), everyone: () => { T.ui.everyone = !T.ui.everyone; render(); },
+  tag: (d) => searchTag(d.n), tags: () => { T.ui.tags = !T.ui.tags; render(); }, 'by-tag': (d) => { T.ui.tag = tagKey(T.ui.tag) === tagKey(d.n) ? '' : d.n; render(); },
   holiday: (d) => D.editHoliday(d.id), 'holidays-vn': (d) => D.addVietnam(d.n), zoom: (d) => { T.ui.zoom = d.n; shown = null; render(); document.getElementById(`opt-z-${d.n}`)?.focus({ preventScroll: true }); },
   account: (d) => D.editAccount(d.id), approve: (d) => D.approve(d.id), 'send-code': (d) => D.sendCode(d.id), password: () => D.changePassword(), signout: async () => { await auth.signOut(); location.reload(); },
-  member: (d) => D.editMember(d.id), project: () => D.editProject(),
+  member: (d) => D.editMember(d.id), profile: () => D.editMember(store.me, true), project: () => D.editProject(),
   pick: async () => { let h; try { h = await pickFolder(); } catch (e) { if (e.name !== 'AbortError') { D.ui.note = message(e); render(); } return; } await openFolder(h); },
   reconnect: () => openFolder(D.ui.waiting),
   graph: async () => { const p = parseShareLink(D.ui.link); if (!p.ok) return; let a; try { a = await GraphAdapter.open(await signIn(cfg), p.url); } catch (e) { D.ui.note = message(e); render(); return; } await connect(a); },
@@ -139,6 +142,7 @@ const changes = {
   // Đợi nút gạt trượt xong rồi mới đổi màn hình. Report và Library vẽ lại từ đầu, các tab khác trượt từng thẻ về chỗ mới.
   brief: (_, __, el) => { T.setBrief(el.checked); setTimeout(() => { if (['report', 'library', 'gantt'].includes(current())) shown = null; render(); document.getElementById('brief')?.focus({ preventScroll: true }); }, calm() ? 0 : 200); },
   'auto-approve': (_, __, el) => D.setAutoApprove(el.checked), status: (v, d) => T.setStatus(d.id, v), me: (v) => { setMe(v); render(); },
+  'mine-first': (_, __, el) => { T.setMineFirst(el.checked); toast(el.checked ? 'Every tab now opens with your tasks' : 'Every tab now opens with Everyone'); },
   link: (v) => { const p = parseShareLink(v); D.ui.link = p.ok ? p.url : v.trim(); D.saveLink(p.ok ? p.url : ''); render(); },
 };
 for (const root of [view, side]) root.addEventListener('click', (e) => { const b = e.target.closest('[data-act]'); if (b && !b.disabled) actions[b.dataset.act]?.(b.dataset, b); });
@@ -174,16 +178,15 @@ async function startTeam() {
   const box = document.createElement('div'); view.replaceChildren(box);
   for (;;) {
     Object.assign(access, await gate(box, { error }));
-    try { await store.use(new SupabaseAdapter(client)); await D.loadAccounts(); break; } catch (e) { box.innerHTML = '<div class="gate"><div class="panel"><h2>Could not load the data</h2><p class="err" role="alert"></p><button class="primary">Try again</button></div></div>'; box.querySelector('.err').textContent = message(e); await new Promise((ok) => { box.querySelector('button').onclick = ok; }); }
+    try { await store.use(new SupabaseAdapter(client), () => { store.me = access.memberId; T.goHome(); }); await D.loadAccounts(); break; } catch (e) { box.innerHTML = '<div class="gate"><div class="panel"><h2>Could not load the data</h2><p class="err" role="alert"></p><button class="primary">Try again</button></div></div>'; box.querySelector('.err').textContent = message(e); await new Promise((ok) => { box.querySelector('button').onclick = ok; }); }
   }
-  store.me = access.memberId;
   auth.onSignedOut(() => location.reload());
   document.body.classList.remove('locked'); dayCheck();
 }
 setInterval(sync, 20000); document.addEventListener('visibilitychange', sync);
 
 if (team) await startTeam();
-else { await store.use(new DemoAdapter()); setMe(readMe()); }
+else await store.use(new DemoAdapter(), () => setMe(readMe()));
 if (!team && folderSupported()) {
   const h = await recallFolder().catch(() => null);
   if (h) {

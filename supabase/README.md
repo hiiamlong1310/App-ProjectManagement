@@ -90,13 +90,14 @@ Admin cũng có thể tự thêm người bằng **Add account**. Người đó 
 |---|---|---|---|
 | Duyệt, thêm, khóa, đổi quyền tài khoản | ✔ | | |
 | Tạo việc mới | ✔ | ✔ | ✔ |
-| Sửa tên việc, Priority, Important, trạng thái, lý do Blocked, ghi chú, link | tất cả | tất cả | việc của mình |
+| Sửa tên việc, Priority, Important, thẻ, trạng thái, lý do Blocked, ghi chú, link | tất cả | tất cả | việc của mình |
 | Đổi ngày bắt đầu, Due date (CP); xóa việc | ✔ | ✔ | gửi yêu cầu, Admin hoặc Supervisor duyệt |
 | Giao việc cho người khác | ✔ | ✔ | gửi yêu cầu, người được giao, Supervisor hoặc Admin đồng ý |
 | Thêm, sửa, xóa việc nhỏ | tất cả | tất cả | trong việc của mình; giao cho người khác thì người đó, Supervisor hoặc Admin đồng ý |
 | Đánh dấu xong việc nhỏ | tất cả | tất cả | trong việc của mình, và việc nhỏ được giao cho mình |
 | Library: thêm nhánh, sửa, chuyển, xóa | ✔ | ✔ | gửi đề xuất, Supervisor hoặc Admin duyệt |
 | Duyệt yêu cầu | ✔ | ✔ | chỉ việc được giao cho mình |
+| Đổi tên và bộ phận (Role or department) của chính mình | ✔ | ✔ | ✔ |
 | Tên dự án, danh sách thành viên, ngày nghỉ lễ | ✔ | ✔ | |
 | Cập nhật tiến độ và báo cáo ngày | tất cả | tất cả | việc của mình |
 | Xem | tất cả | tất cả | tất cả |

@@ -7,7 +7,7 @@ Giao diện app dùng tiếng Anh. Mã nguồn không chứa dữ liệu. Dữ l
 Màu pastel khai báo ở đầu `css/app.css` (mỗi tông có 3 mức: nền, mảng màu, chữ), icon ở `js/icons.js`. Có sẵn chế độ tối theo cài đặt của máy.
 
 ## Một công việc gồm
-Tên, Assignee, Start date, Due date (CP), Priority (Normal, High), Important (Low, High), tiến độ, trạng thái, lý do khi Blocked, link và ghi chú.
+Tên, Assignee, Start date, Due date (CP), Priority (Normal, High), Important (Low, High), tiến độ, trạng thái, lý do khi Blocked, thẻ (Tags), link và ghi chú.
 - Dán link vào thì app đọc địa chỉ và hiện loại file (Excel, PDF, PowerPoint...). App không mở file. Link rút gọn không có dấu hiệu nào thì hiện là Web page.
 - Thanh tiến độ càng cao màu càng đậm. Hoạt ảnh tự tắt khi máy bật chế độ giảm chuyển động.
 - Các ô nhập riêng (gợi ý tên, lịch, ô link, thanh tiến độ, việc nhỏ) nằm ở `js/pickers.js`.
@@ -18,6 +18,14 @@ Tên, Assignee, Start date, Due date (CP), Priority (Normal, High), Important (L
 - Việc nhỏ giao cho người khác hiện trong phần của người đó ở Today, và tính vào khối lượng việc của họ ở Report.
 - Việc nhỏ lưu ngay trong bản ghi của việc chính (`subs`), không thành bản ghi riêng.
 
+### Thẻ (Tags)
+- Gõ thẻ gì cũng được trong ô **Tags** của New task hoặc của công việc, rồi Enter hoặc dấu phẩy. Dấu `#` không bắt buộc. Tối đa 10 thẻ một việc, mỗi thẻ 40 ký tự.
+- Thẻ hay dùng hiện sẵn dưới ô để bấm. Khi gõ, app gợi ý thẻ đã có kèm số việc đang dùng. Khác chữ hoa, chữ thường vẫn là một thẻ, và app giữ cách viết đã có.
+- Member gắn thẻ cho việc của mình, không cần duyệt. Supervisor và Admin gắn cho mọi việc. Đổi thẻ không gửi thông báo.
+- Lọc: nhóm **Tags** ở menu trái của Kanban, Gantt, Eisenhower, Report. Tạo việc mới khi đang lọc thì việc nhận luôn thẻ đó.
+- Bấm vào một thẻ trên công việc để mở Search với thẻ đó.
+- Quy tắc của thẻ nằm ở `js/tags.js`.
+
 ## Nút (+)
 Gõ tên rồi Enter, khung vẫn mở để thêm tiếp. **More options** mở form đầy đủ với những gì đã chọn.
 
@@ -26,16 +34,22 @@ Gõ tên rồi Enter, khung vẫn mở để thêm tiếp. **More options** mở
 | Cột Kanban | Trạng thái của cột |
 | Ô Eisenhower | Priority và Important của ô |
 | Tên người ở Today, Gantt, Report | Người đó. Ở Today còn lấy ngày đang xem làm Start date |
-| Một công việc | Người, ngày, Priority, Important của việc đó. Chọn **Sub task** để thêm việc nhỏ vào chính việc đó |
+| Một công việc | Người, ngày, Priority, Important, thẻ của việc đó. Chọn **Sub task** để thêm việc nhỏ vào chính việc đó |
 | Một ô trong Library | Nhánh mới nằm dưới ô đó. Dán link thì tên lấy theo tên file |
 
 ## Tìm nhanh
 Nút **Search** ở hàng tiêu đề của mọi tab, phím `Ctrl + K`, hoặc phím `/` (riêng ở Library, phím này mở ô tìm của Library).
-- Tìm công việc, việc nhỏ, tài liệu trong Library và cả tên tab. Không phân biệt dấu, không cần đúng thứ tự từ. Gõ nhầm một hai chữ thì gợi ý tên gần giống.
+- Tìm công việc, việc nhỏ, thẻ, tài liệu trong Library và cả tên tab. Không phân biệt dấu, không cần đúng thứ tự từ. Gõ nhầm một hai chữ thì gợi ý tên gần giống.
 - Gõ trộn được tên việc, người, trạng thái, hạn (`late`, `today`, `tomorrow`), ghi chú, lý do Blocked, nội dung Daily updates và tên file. Ví dụ: `ha blocked`.
+- Gõ `#` và tên thẻ, hoặc bấm vào thẻ ở hàng dưới tên người. Chọn nhiều thẻ thì chỉ còn việc có đủ các thẻ đó.
 - Không muốn gõ thì bấm Overdue, Blocked, Due in 7 days... hoặc tên một người. Số trên nút là số dòng sẽ còn lại.
 - Mũi tên để chọn, Enter để mở, Ctrl + Enter mở thẳng file của tài liệu, Esc để đóng. Không có kết quả thì Enter mở form tạo việc với tên vừa gõ.
 - Khớp ở tên đứng trước, việc đã xong đứng sau. Cách tìm nằm ở `js/search.js`, giao diện ở `js/views/search.js`.
+
+## Người xem mặc định
+- Today, Kanban, Gantt, Eisenhower và Report mở ra với việc của chính mình. Chọn **Everyone** hoặc người khác thì lựa chọn đó giữ nguyên khi đổi tab, tới khi tải lại trang.
+- Muốn mở ra với cả nhóm như trước: tắt nút gạt **Show my tasks by default** trong **Settings** (hoặc **Data** khi không dùng Supabase). Cài đặt lưu riêng trên từng máy.
+- Tên có phần trong ngoặc, ví dụ `An Nguyễn (Nguyễn Văn An)`, hiện là `An Nguyễn` ở thanh chọn người. Hai người trùng tên khi bỏ ngoặc thì vẫn hiện đủ.
 
 ## Nút gạt Summary
 Mỗi tab nhớ riêng, trên từng máy. Bật lên thì mỗi việc còn một dòng gồm người, tên, hạn và %. Report còn một bảng, mỗi người một dòng. Library còn tên các ô.
@@ -57,13 +71,15 @@ Mọi người đều xem được. Chọn một người ở menu trái, hoặc
 | Biểu đồ | Cách tính |
 | --- | --- |
 | Progress against plan | Kế hoạch: mỗi việc chạy đều từ 0 tới 100% qua các ngày làm việc từ Start tới Due (CP). Thực tế: nối các mốc % trong Daily updates và % hiện tại. Việc dài ngày có trọng số lớn hơn. |
-| Task status | Số việc theo trạng thái. |
+| Task status | Số việc theo trạng thái. Phần **By tag** chia theo từng thẻ. Việc có nhiều thẻ được đếm ở mỗi thẻ, nên tổng có thể lớn hơn số việc. |
 | Workload by person | Số việc chưa xong của từng người, chia theo trạng thái, kèm mức trung bình. |
 | Who is free in the next 3 weeks | Số việc mỗi người có trong từng ngày làm việc sắp tới. Việc trễ hạn vẫn chiếm chỗ, tính từ hôm nay cho phần còn lại. |
 | Daily updates | 10 ngày làm việc gần nhất. Vòng đỏ rỗng: hôm đó có việc đang làm mà không báo cáo. |
 | Overdue and due soon | Việc trễ và việc tới hạn trong 7 ngày. Bấm vào một dòng để mở việc. |
 
 Cuối tuần và ngày lễ trong Settings không tính là ngày làm việc. Công thức nằm ở `js/stats.js`.
+
+Bấm một thẻ ở menu trái hoặc trong By tag để lọc báo cáo theo thẻ. Who is free và Daily updates vẫn đếm mọi việc, có ghi chú ngay trên biểu đồ.
 
 ## Tab Library
 - Mỗi ô là một tài liệu hoặc một nhánh: tên, link, mô tả. Bấm vào ô để xem và mở file, bấm (+) để thêm nhánh, bấm số ở mép phải để mở hoặc thu gọn.
@@ -88,7 +104,7 @@ Settings > Pages > Deploy from a branch > `main` / root. Repo private cần gói
 Trang Pages ai có địa chỉ cũng mở được, nhưng chỉ thấy dữ liệu mẫu hoặc cổng đăng nhập.
 
 ## Đăng nhập và cơ sở dữ liệu Supabase
-Điền `supabase.url` và `supabase.key` trong `config.js` thì app bắt buộc đăng nhập. Ai cũng tự đăng ký được, admin duyệt rồi mới xem được dữ liệu. App phân quyền Admin, Supervisor, Member và dùng chung một cơ sở dữ liệu. Member tạo được việc mới; đổi ngày, xóa, giao cho người khác hoặc sửa Library thì phải được duyệt. Để trống thì app chạy như cũ với dữ liệu mẫu hoặc thư mục trên máy.
+Điền `supabase.url` và `supabase.key` trong `config.js` thì app bắt buộc đăng nhập. Ai cũng tự đăng ký được, admin duyệt rồi mới xem được dữ liệu. App phân quyền Admin, Supervisor, Member và dùng chung một cơ sở dữ liệu. Member tạo được việc mới, tự đổi tên và bộ phận của mình; đổi ngày, xóa, giao cho người khác hoặc sửa Library thì phải được duyệt. Để trống thì app chạy như cũ với dữ liệu mẫu hoặc thư mục trên máy.
 Cách cài đặt từng bước: [supabase/README.md](supabase/README.md). File đính kèm được lưu dưới dạng link trong công việc và báo cáo ngày.
 
 ## Hai cách kết nối dữ liệu khi không dùng Supabase

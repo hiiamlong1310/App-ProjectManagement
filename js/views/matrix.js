@@ -2,11 +2,11 @@
 import { esc, dm } from '../util.js';
 import { store } from '../store.js';
 import { STATUSES, PRIORITIES, IMPORTANCE, levelOf, nameOf, isLate } from '../model.js';
-import { quick, pill, meter, avatar, plus } from '../ui.js';
+import { quick, pill, meter, avatar, plus, tagRow } from '../ui.js';
 import { canUpdate, hasExtras } from '../access.js';
 import { icon } from '../icons.js';
 import { isOpen } from '../stats.js';
-import { head, peopleGroup, chosen, byEnd, short, isBrief, slimCard, addLike } from './tasks.js';
+import { head, peopleGroup, tagGroup, chosen, byEnd, short, isBrief, slimCard, addLike, alone } from './tasks.js';
 import { subBar } from './subs.js';
 import { dragCards } from './drag.js';
 
@@ -24,14 +24,14 @@ function card(t) {
   const can = canUpdate(t), m = store.get('members', t.memberId);
   const mark = (field, on, label, ic, tone, off) => `<button id="mk-${field[0]}-${esc(t.id)}" class="mini ${tone}" data-act="mark" data-id="${esc(t.id)}" data-n="${field}" aria-pressed="${on}" aria-label="${label}: ${esc(t.title)}" title="${label}"${off ? ' disabled' : ''}>${icon(ic)}</button>`;
   return `<article class="card duty" data-id="${esc(t.id)}" data-end="${esc(t.end)}"${can ? ' data-move' : ''}><button class="link" data-act="task" data-id="${esc(t.id)}">${esc(t.title)}</button>
-    <p class="owner">${avatar(m, true)}<span title="${esc(m?.name ?? '')}">${esc(m ? short(m.name) : 'Unassigned')}</span><small class="${isLate(t) ? 'late' : ''}">${isLate(t) ? 'Overdue ' : 'Due '}${dm(t.end)}</small>${addLike(t)}</p>${subBar(t)}
+    <p class="owner">${avatar(m, true)}<span title="${esc(m?.name ?? '')}">${esc(m ? short(m) : 'Unassigned')}</span><small class="${isLate(t) ? 'late' : ''}">${isLate(t) ? 'Overdue ' : 'Due '}${dm(t.end)}</small>${addLike(t)}</p>${tagRow(t, 3)}${subBar(t)}
     <footer class="${esc(t.status)}">${pill(t.status, nameOf(STATUSES, t.status))}${meter(t.progress)}${can ? `<span class="minis">${mark('priority', t.priority === 'high', 'High priority', 'flag', 't-butter')}${mark('important', t.important === 'high', 'High importance', 'star', 't-lilac', !hasExtras())}</span>` : ''}</footer></article>`;
 }
 export function matrixView() {
   const list = chosen().filter(isOpen).sort(byEnd), draw = isBrief() ? (t) => slimCard(t, true) : card;
-  return `${head('Eisenhower', peopleGroup())}
+  return `${head('Eisenhower', peopleGroup(), tagGroup())}
   <p class="hint"><span class="mouse">Drag a task to another box, or use its flag and star, to change Priority and Important.</span><span class="touch">Use the flag and star on a task to change Priority and Important.</span> Done tasks are not shown.</p>
-  <div class="matrix"><div class="axis-y" aria-hidden="true"><span>High</span><b>Priority</b><span>Normal</span></div>
+  ${alone(list, 'open tasks')}<div class="matrix"><div class="axis-y" aria-hidden="true"><span>High</span><b>Priority</b><span>Normal</span></div>
   ${QUADS.map((q) => { const cards = list.filter((t) => quadOf(t) === q); return `<section class="col ${q.key} ${q.tone}" data-drop="${q.key}" aria-label="${q.name}. ${says(q)}"><h3><span>${q.name}<small>${says(q)}</small></span><b>${cards.length}</b>${plus('quad', q.key, `Add a task to ${q.name}`)}</h3><div class="cards" data-keep="${q.key}">${cards.map(draw).join('')}<p class="muted">No tasks here</p></div></section>`; }).join('')}
   <div class="axis-x" aria-hidden="true"><span>Low</span><b>Important</b><span>High</span></div></div>`;
 }

@@ -43,7 +43,7 @@ async function open() {
 test('schema: quyền Admin, Supervisor, Member', { skip: !PGlite && 'chưa cài pglite' }, async (t) => {
   const { db, as, save, denied, register, confirm, join } = await open();
   const [{ a }] = await as('admin', 'select public.my_account() a');
-  assert.equal(a.role, 'admin'); assert.equal(a.email, 'admin@x.com'); assert.equal(a.schema, 4);
+  assert.equal(a.role, 'admin'); assert.equal(a.email, 'admin@x.com'); assert.equal(a.schema, 5);
 
   await as('admin', `select public.save_account('sup@x.com','Binh','Production','supervisor',true)`);
   await as('admin', `select public.save_account('mem@x.com','Chi','Quality','member',true)`);
@@ -59,6 +59,15 @@ test('schema: quyền Admin, Supervisor, Member', { skip: !PGlite && 'chưa cài
     await denied(save('mem', 'tasks', { ...task, end: '2027-01-01' }, v)); await denied(save('mem', 'tasks', { ...task, memberId: sup }, v, true));
     await denied(save('mem', 'tasks', { ...task, id: 't2', memberId: sup, progress: 9 }, null, true));
     const [r] = await as('mem', `select data from public.records where id = 't1'`); assert.equal(r.data.updatedBy, mem);
+  });
+
+  await t.test('member: gắn thẻ tùy ý vào việc của mình, sai dạng hoặc việc người khác thì không', async () => {
+    const id = 'tag1', mine = { ...task, id, tags: ['Line B', 'Khách hàng, đợt 2', '김민준'] }; let w = await save('mem', 'tasks', mine);
+    w = await save('mem', 'tasks', { ...mine, tags: ['x'.repeat(40), ...Array.from({ length: 9 }, (_, i) => `t${i}`)] }, w); w = await save('mem', 'tasks', { ...mine, tags: [] }, w); w = await save('mem', 'tasks', { ...task, id }, w);
+    for (const tags of ['Line B', null, { a: 1 }, [''], [' '], [5], [['a']], ['x'.repeat(41)], Array.from({ length: 11 }, (_, i) => `t${i}`)]) await denied(save('mem', 'tasks', { ...mine, tags }, w));
+    await denied(save('mem', 'tasks', { ...task, id: 't2', memberId: sup, tags: ['x'] }, null, true)); await save('sup', 'tasks', { ...mine, tags: ['By supervisor'] }, w);
+    const [r] = await as('mem', `select data from public.records where id = 'tag1'`); assert.deepEqual(r.data.tags, ['By supervisor']);
+    assert.equal((await as('mem', `select count(*)::int n from public.records where coll = 'notices' and data ->> 'ref' = 'tag1'`))[0].n, 0); // đổi thẻ thì không báo
   });
   const get = async (id) => (await as('admin', 'select data, version::int, deleted from public.records where id = $1', [id]))[0];
   const decide = (who, id, kind, ok, at) => as(who, 'select public.decide_request($1,$2,$3,$4) v', [id, kind, ok, at]);
@@ -94,6 +103,19 @@ test('schema: quyền Admin, Supervisor, Member', { skip: !PGlite && 'chưa cài
     await save('sup', 'updates', { id: 'u5', taskId: 't2', memberId: sup, done: 'y' }); await denied(save('mem', 'updates', { ...u, id: 'u5' }, null, true));
     for (const c of ['settings', 'members', 'tasks', 'lines', 'daily']) await denied(save('mem', c, { id: 'z' }));
     await denied(as('mem', `select public.remove_record('tasks','t1',null,true)`));
+  });
+  await t.test('member: tự đổi tên và bộ phận của mình, không đụng được phần khác hay người khác', async () => {
+    const row = async (id) => (await as('admin', 'select data, version::int from public.records where id = $1', [id]))[0], put = (who, id, data, version, force) => save(who, 'members', { ...data, id }, version, force);
+    let r = await row(mem), next = { ...r.data, name: 'Chi Le (Le Thi Chi)', role: 'Process', updatedAt: 'now', updatedBy: 'x' };
+    let v = await put('mem', mem, next, r.version); r = await row(mem); assert.deepEqual([r.data.name, r.data.role, r.data.updatedBy], ['Chi Le (Le Thi Chi)', 'Process', mem]);
+    const { role: _, ...plain } = next; v = await put('mem', mem, plain, v); v = await put('mem', mem, { ...next, role: '' }, v); // bỏ trống bộ phận thì được
+    for (const x of [{ name: '' }, { name: '  ' }, { name: null }, { name: 5 }, { name: {} }, { name: 'x'.repeat(201) }, { role: 'x'.repeat(201) }, { role: 5 }, { role: ['admin'] }, { access: 'admin' }, { id2: 'z' }]) await denied(put('mem', mem, { ...next, ...x }, v));
+    const { name: __, ...none } = next; await denied(put('mem', mem, none, v)); await denied(put('mem', mem, none, null, true));
+    const o = await row(sup); await denied(put('mem', sup, { ...o.data, name: 'Me' }, o.version)); await denied(put('mem', sup, { ...o.data, name: 'Me' }, null, true)); await denied(put('mem', 'm-new', { name: 'New' }, null)); assert.equal((await row(sup)).data.name, o.data.name);
+    await denied(as('mem', 'select public.remove_record($1,$2,null,true)', ['members', mem])); assert.equal((await as('mem', 'select public.my_account() a'))[0].a.role, 'member'); // đổi bộ phận không đổi được quyền
+    await assert.rejects(put('mem', mem, { ...next, name: 'Old' }, r.version), (e) => e.code === 'PT409'); // admin vừa sửa cùng lúc thì báo xung đột
+    await denied(as('mem', `select private.own_profile_ok('{}','{}')`)); const s = await row(sup); await put('sup', sup, { ...s.data, name: 'Binh Tran' }, s.version); assert.equal((await row(sup)).data.name, 'Binh Tran');
+    await as('admin', `select public.save_account('sup@x.com','Binh','Production','supervisor',true)`); await as('admin', `select public.save_account('mem@x.com','Chi','Quality','member',true)`); assert.equal((await row(mem)).data.name, 'Chi');
   });
   await t.test('ngày lễ: Supervisor và Admin sửa, Member chỉ xem', async () => {
     const h = { id: 'holidays', list: [{ id: 'h1', start: '2027-01-01', end: '2027-01-01', name: 'Company day', note: '' }] };

@@ -4,13 +4,14 @@ import { parseShareLink, encodeShareUrl } from '../js/link.js';
 import { applyProgress, applyStatus, askFor, settle, levelOf, PRIORITIES, IMPORTANCE, subCount, fromSubs, tickSub, clash, takeSubs, answerAsk, answerDoc } from '../js/model.js';
 import { GraphAdapter } from '../js/adapters/graph.js';
 import { explain, checkConfig } from '../js/auth.js';
-import { access, canUpdate, canTick, isManager, canCreate, hasExtras, hasNew, oldDatabase } from '../js/access.js';
-import { splitLinks, safeLink, fileKind, plain, weekNo, isWeekend, dates, addDays } from '../js/util.js';
+import { access, canUpdate, canTick, isManager, canCreate, hasExtras, hasNew, canRename, oldDatabase } from '../js/access.js';
+import { splitLinks, safeLink, fileKind, plain, weekNo, isWeekend, dates, addDays, bare, callName } from '../js/util.js';
 import { vietnam, holidays, holidayOn, missingYear, saveHolidays } from '../js/holidays.js';
 import { store } from '../js/store.js';
 import { workDays, track, progressOn, curve, load, busy, deadlines, habit, expand } from '../js/stats.js';
 import { buildTree, rootsOf, branchOf, above, layout, elbow, findDocs } from '../js/tree.js';
 import { sampleData } from '../js/sample.js';
+import { splitTags, addTags, tagUse, tagStats, hasTag } from '../js/tags.js';
 import { collect, query, parts, clip, wordsOf, MARKS } from '../js/search.js';
 
 const L = 'https://contoso-my.sharepoint.com/:f:/p/an/IgAbc';
@@ -91,9 +92,27 @@ test('mức Priority, Important và tìm tên không dấu', () => {
   assert.deepEqual(['high', 'normal', 'low', undefined].map((x) => levelOf(PRIORITIES, x)), ['high', 'normal', 'normal', 'normal']); assert.deepEqual(['high', undefined].map((x) => levelOf(IMPORTANCE, x)), ['high', 'low']);
   assert.equal(plain('Lắp Đồ gá'), 'lap do ga'); assert.equal(plain('Lắp'.normalize('NFD')), 'lap');
 });
+test('tên có phần trong ngoặc: chỗ hẹp bỏ ngoặc, chữ đại diện lấy theo tên gọi', () => {
+  for (const [name, short, call] of [['An Nguyễn (Nguyễn Văn An)', 'An Nguyễn', 'An'], ['Nguyễn Văn An', 'Nguyễn Văn An', 'An'], ['Bình Lê (QA)', 'Bình Lê', 'Lê'], ['Min Jun（김민준）', 'Min Jun', 'Jun'], ['Lan', 'Lan', 'Lan'], ['Phuong Do (Đỗ Thị Phương)', 'Phuong Do', 'Phuong'],
+    ['Hà (QC) Trần', 'Hà Trần', 'Trần'], ['An Nguyễn (Nguyễn Văn', 'An Nguyễn', 'Nguyễn'], ['(An)', '(An)', '(An)'], ['An ()', 'An', 'An'], ['  An   Lê ', 'An Lê', 'Lê']]) assert.deepEqual([bare(name), callName(name)], [short, call], name);
+});
+test('thẻ: gõ gì cũng được, chỉ khác chữ hoa thì là một, theo cách viết đã có', () => {
+  assert.deepEqual(splitTags(' #Line B, safety;Khách hàng\n#a #b '), ['Line B', 'safety', 'Khách hàng', 'a', 'b']);
+  assert.deepEqual(addTags(['Line B'], ['line b', '#SAFETY', 'safety', ' ', '#', 'Mới'], ['Safety']), ['Line B', 'Safety', 'Mới']);
+  assert.equal(addTags([], Array.from({ length: 15 }, (_, i) => `t${i}`)).length, 10); assert.equal([...addTags([], ['ệ'.repeat(60)])[0]].length, 40);
+  const T = [{ id: 'a', status: 'done', progress: 100, end: '2026-01-01', tags: ['Line B', 'Safety'] }, { id: 'b', status: 'doing', progress: 50, end: '2026-01-02', tags: ['line b'] }, { id: 'c', status: 'todo', progress: 0, end: '2026-02-01', tags: ['Line B', '', 5] }, { id: 'd', status: 'todo', tags: 'x' }];
+  assert.deepEqual(tagUse(T).map((x) => [x.name, x.n]), [['Line B', 3], ['Safety', 1]]); assert.deepEqual(tagUse(T, (t) => t.id === 'b').map((x) => x.n), [1, 0]); assert.ok(hasTag(T[1], '#LINE B') && !hasTag(T[3], 'x'));
+  const [s] = tagStats(T, '2026-01-10'); assert.deepEqual([s.total, s.done, s.doing, s.blocked, s.todo, s.late, s.pct], [3, 1, 1, 0, 1, 1, 50]);
+});
+test('tìm nhanh theo thẻ: gõ tên thẻ, gõ #thẻ, hoặc bấm thẻ', () => {
+  const day = '2026-01-05', items = collect({ day, tasks: [{ id: 'a', title: 'Order nozzles', status: 'todo', end: '2026-01-09', tags: ['Line B', 'Safety'] }, { id: 'b', title: 'Safety training', status: 'todo', end: '2026-01-08', tags: ['Training'] }, { id: 'c', title: 'Move cabinet', status: 'done', end: '2026-01-02', tags: ['Line B'] }] });
+  const ids = (q) => query(items, { day, ...q }).rows.map((x) => x.id);
+  assert.deepEqual(ids({ text: 'safety' }), ['b', 'a']); assert.deepEqual(ids({ text: '#safety' }), ['a']); assert.deepEqual(ids({ text: '#line b' }), ['a', 'c']); assert.deepEqual(ids({ text: '#line cabinet' }), ['c']); assert.deepEqual(ids({ text: '#safty' }), ['a']);
+  const r = query(items, { day, tags: ['line b'] }); assert.deepEqual(r.rows.map((x) => x.id), ['a', 'c']); assert.deepEqual(r.tags, { 'line b': 2, safety: 1 }); assert.deepEqual(ids({ tags: ['line b', 'safety'] }), ['a']); assert.equal(r.marks.done, 1);
+});
 test('cơ sở dữ liệu bản cũ: member chưa tạo được việc, admin được nhắc', () => {
-  Object.assign(access, { role: 'member', memberId: 'm1', email: 'a@b.c' }); assert.equal(canCreate(), false); access.schema = 2; assert.deepEqual([canCreate(), hasExtras()], [true, false]); access.schema = 3; assert.deepEqual([hasExtras(), hasNew()], [true, false]); access.schema = 4; assert.equal(hasNew(), true);
-  access.role = 'admin'; assert.equal(oldDatabase(), false); access.schema = 3; assert.equal(oldDatabase(), true); delete access.schema; assert.equal(oldDatabase(), true); assert.equal(canCreate(), true); Object.assign(access, { memberId: '', email: '' }); assert.deepEqual([oldDatabase(), hasNew()], [false, true]);
+  Object.assign(access, { role: 'member', memberId: 'm1', email: 'a@b.c' }); assert.equal(canCreate(), false); access.schema = 2; assert.deepEqual([canCreate(), hasExtras()], [true, false]); access.schema = 3; assert.deepEqual([hasExtras(), hasNew()], [true, false]); access.schema = 4; assert.deepEqual([hasNew(), canRename()], [true, false]); access.schema = 5; assert.equal(canRename(), true);
+  access.role = 'admin'; assert.equal(oldDatabase(), false); access.schema = 4; assert.deepEqual([oldDatabase(), canRename()], [true, true]); access.schema = 3; assert.equal(oldDatabase(), true); delete access.schema; assert.equal(oldDatabase(), true); assert.equal(canCreate(), true); Object.assign(access, { memberId: '', email: '' }); assert.deepEqual([oldDatabase(), hasNew()], [false, true]);
 });
 test('tuần bắt đầu từ thứ Hai, số tuần theo ISO 8601', () => {
   const cases = { '2026-01-01': 1, '2026-12-27': 52, '2026-12-28': 53, '2027-01-03': 53, '2027-01-04': 1, '2027-12-31': 52, '2028-01-02': 52, '2028-01-03': 1, '2024-12-30': 1 };

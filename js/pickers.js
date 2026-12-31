@@ -2,6 +2,7 @@
 import { esc, today, addDays, dm, dmy, dates, weekday, isWeekend, parse, monday, monthYear, clamp, plain, splitLinks, safeLink, fileKind } from './util.js';
 import { holidays, holidayOn } from './holidays.js';
 import { icon } from './icons.js';
+import { MOST, addTags, splitTags, tagKey, tagTone } from './tags.js';
 
 /* ---------- Khung nổi: mỗi lúc chỉ mở một khung, bấm ra ngoài hoặc Esc thì đóng ---------- */
 let opened = null;
@@ -153,6 +154,43 @@ export function linkBoxes(box, form, field) {
   entry.addEventListener('keydown', (e) => { if (e.key === 'Enter' && entry.value.trim()) { e.preventDefault(); if (!take(entry.value)) bad(); } });
   files.addEventListener('click', (e) => { const b = e.target.closest('[data-i]'); if (!b) return; list.splice(Number(b.dataset.i), 1); draw(); entry.focus(); });
   if (field?.find) suggest(entry, (q) => (safeLink(entry.value.trim()) ? [] : field.find(q)), { label: 'Documents in the Library', choose: (r) => take(r.links.join('\n')) });
+  draw();
+}
+
+/* ---------- Thẻ: gõ rồi Enter hoặc dấu phẩy là thêm, bấm thẻ hay dùng để khỏi gõ. Đang gõ thì gợi ý thẻ đã có ---------- */
+export function tagBoxes(box, form, field) {
+  const out = box.querySelector('[name=tags]'), entry = box.querySelector('.entry'), files = box.querySelector('.files'), more = box.querySelector('.tagmore'), known = field.use.map((x) => x.name);
+  let list = addTags([], field.value ?? []);
+  const sync = () => { out.value = JSON.stringify(addTags(list, splitTags(entry.value), known)); }; // chữ gõ dở chưa Enter vẫn được lưu
+  const draw = (from = list.length) => {
+    const has = new Set(list.map(tagKey)), full = list.length >= MOST, rest = field.use.filter((x) => !has.has(x.key)).slice(0, 8);
+    files.querySelectorAll('.tag').forEach((x) => x.remove());
+    entry.insertAdjacentHTML('beforebegin', list.map((n, i) => `<span class="tag ${tagTone(n)}${i >= from ? ' fresh' : ''}"><span>${esc(n)}</span><button type="button" data-i="${i}" aria-label="Remove the tag ${esc(n)}">${icon('close')}</button></span>`).join(''));
+    entry.readOnly = full; entry.placeholder = full ? `${MOST} tags is the most` : list.length ? 'Add another tag' : 'Type any tag, then press Enter';
+    more.hidden = full || !rest.length; more.innerHTML = rest.map((x) => `<button type="button" class="tag ${tagTone(x.name)}" data-tag="${esc(x.name)}" aria-label="Add the tag ${esc(x.name)}"><span>${esc(x.name)}</span></button>`).join(''); sync();
+  };
+  const add = (names) => { const n = list.length; list = addTags(list, names, known); entry.value = ''; draw(n); };
+  entry.addEventListener('input', (e) => {
+    if (!e.isComposing) {
+      if (/^\s*#/.test(entry.value)) entry.value = entry.value.replace(/^[\s#]+/, ''); // ai quen gõ #thẻ cũng được
+      if (/[,;，；]/.test(entry.value)) { const l = entry.value.split(/[,;，；]/), tail = l.pop().trimStart(); add(splitTags(l.join(','))); entry.value = tail; }
+    }
+    sync();
+  });
+  entry.addEventListener('paste', (e) => { const l = splitTags(e.clipboardData?.getData('text')); if (l.length > 1) { e.preventDefault(); add([...splitTags(entry.value), ...l]); } });
+  suggest(entry, (q) => {
+    const raw = splitTags(entry.value)[0] ?? '', k = tagKey(raw), has = new Set(list.map(tagKey)), starts = (x) => plain(x.name).startsWith(q);
+    const found = field.use.filter((x) => !has.has(x.key) && plain(x.name).includes(q)).sort((a, b) => starts(b) - starts(a)).slice(0, 6);
+    return [...found.map((x) => ({ id: starts(x) ? x.key : '', t: x.name, more: `Used in ${x.n} task${x.n === 1 ? '' : 's'}`, ic: 'tag' })), ...(!k || has.has(k) || field.use.some((x) => x.key === k) ? [] : [{ t: raw, more: 'New tag', ic: 'plus' }])];
+  }, { label: 'Tags used before', first: true, choose: (r) => add([r.t]) });
+  entry.addEventListener('keydown', (e) => {
+    if (e.isComposing) return;
+    if (e.key === 'Enter' && !e.defaultPrevented && entry.value.trim()) { e.preventDefault(); closeFloat(); add(splitTags(entry.value)); }
+    else if (e.key === 'Backspace' && !e.repeat && !entry.value && list.length) { list.pop(); draw(); }
+  });
+  for (const el of [files, more]) el.addEventListener('pointerdown', (e) => { if (e.target.closest('button')) e.preventDefault(); }); // giữ con trỏ ở ô gõ
+  files.addEventListener('click', (e) => { const b = e.target.closest('[data-i]'); if (!b) return; list.splice(Number(b.dataset.i), 1); draw(); entry.focus(); });
+  more.addEventListener('click', (e) => { const b = e.target.closest('[data-tag]'); if (!b) return; const i = [...more.children].indexOf(b); closeFloat(); add([b.dataset.tag]); (e.detail ? entry : more.children[i] ?? more.lastElementChild ?? entry).focus({ preventScroll: true }); });
   draw();
 }
 

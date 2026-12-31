@@ -2,15 +2,21 @@ import { esc, today, addDays, diffDays, dm, dmy, dates, monthYear, weekday, week
 import { store } from '../store.js';
 import { holidays, holidayOn } from '../holidays.js';
 import { STATUSES, PRIORITIES, IMPORTANCE, levelOf, nameOf, isLate, applyProgress, applyStatus, askFor, settle, subsOf, subCount, fromSubs, markSubs, takeSubs, clash } from '../model.js';
-import { form, people, options, quick, tagFor, pill, meter, figure, avatar, faceOf, plus, subNote, linkList, linkProblem, seek } from '../ui.js';
-import { access, isManager, canUpdate, hasRequests, hasExtras, hasNew, oldDatabase } from '../access.js';
+import { form, people, options, quick, tagFor, pill, meter, figure, avatar, faceOf, plus, subNote, linkList, linkProblem, seek, called, tagPill, tagRow } from '../ui.js';
+import { access, isManager, canUpdate, hasRequests, hasExtras, hasNew, hasTags, oldDatabase } from '../access.js';
 import { icon } from '../icons.js';
 import { docsLike } from '../tree.js';
+import { tagsOf, hasTag, tagUse, tagKey, tagTone } from '../tags.js';
 import { dragCards } from './drag.js';
 import { subBar, subList, subTick, subsField, askSubs, tick, unfolded } from './subs.js';
 
 const who = (id) => store.get('members', id)?.name ?? 'Unassigned';
-export const ui = { tab: 'today', member: '', everyone: false, zoom: 'day', day: today(), start: null };
+export const ui = { tab: 'today', member: '', everyone: false, tag: '', tags: false, zoom: 'day', day: today(), start: null };
+// Mở app thì mọi tab chọn sẵn chính mình thay vì Everyone. Tắt được bằng nút gạt trong Settings, nhớ trên từng máy.
+let mine = (() => { try { return localStorage.getItem('pm-mine') !== '0'; } catch { return true; } })();
+export const mineFirst = () => mine;
+export const goHome = () => { ui.member = mine && store.get('members', store.me) ? store.me : ''; };
+export function setMineFirst(on) { mine = on; try { localStorage.setItem('pm-mine', on ? '1' : '0'); } catch { /* chỉ nhớ tới khi đóng app */ } goHome(); }
 // Summary: mỗi việc một dòng. Từng tab nhớ riêng, giữ lại cho lần mở sau.
 const briefs = (() => { try { return JSON.parse(localStorage.getItem('pm-brief')) ?? {}; } catch { return {}; } })();
 export const isBrief = () => !!briefs[ui.tab];
@@ -19,7 +25,16 @@ export function setBrief(on) { briefs[ui.tab] = on; try { localStorage.setItem('
 export const recent = () => { try { const l = JSON.parse(localStorage.getItem('pm-recent')); return Array.isArray(l) ? l : []; } catch { return []; } };
 const visit = (id) => { try { localStorage.setItem('pm-recent', JSON.stringify([id, ...recent().filter((x) => x !== id)].slice(0, 12))); } catch { /* không nhớ cũng không sao */ } };
 export const byEnd = (a, b) => (a.end < b.end ? -1 : a.end > b.end ? 1 : 0);
-export const chosen = () => store.all('tasks').filter((t) => !ui.member || t.memberId === ui.member);
+export const ofPerson = () => store.all('tasks').filter((t) => !ui.member || t.memberId === ui.member);
+// Thẻ đang lọc ở Kanban, Gantt, Eisenhower và Report. Thẻ đã bị gỡ khỏi mọi việc thì coi như không lọc.
+export const tagNow = () => (ui.tag && store.all('tasks').some((t) => hasTag(t, ui.tag)) ? ui.tag : '');
+export const chosen = () => { const g = tagNow(); return ofPerson().filter((t) => !g || hasTag(t, g)); };
+// Người đang chọn không có việc nào ở màn hình này: nói rõ và cho mở cả nhóm ngay tại đó, để không tưởng là app trống.
+const showAll = () => `<button id="all" data-act="who" data-id="">${icon('users')}Show everyone</button>`;
+export const alone = (list, what = 'tasks') => {
+  const m = store.get('members', ui.member), g = tagNow(); if ((!m && !g) || list.length || !store.all('tasks').length) return '';
+  return `<p class="alone"><span>${!m ? 'There are' : m.id === store.me ? 'You have' : `${esc(called(m))} has`} no ${what} ${g ? `with the tag ${tagPill(g)}` : 'yet.'}</span>${m ? showAll() : ''}${g ? `<button id="untag" data-act="by-tag" data-n="${esc(g)}">${icon('close')}Clear the tag</button>` : ''}</p>`;
+};
 
 // Vài người hay được giao việc nhất hiện sẵn, mình đứng đầu, còn lại nằm sau nút More. keep: người đang được chọn, luôn hiện.
 export function team(limit, keep) {
@@ -28,10 +43,11 @@ export function team(limit, keep) {
   const top = new Set(all.length > limit + 1 ? [...all].sort((a, b) => first(b) - first(a) || (n[b.id] ?? 0) - (n[a.id] ?? 0)).slice(0, limit) : all);
   return [all.filter((m) => top.has(m)), all.filter((m) => !top.has(m))];
 }
-const label = (m) => (m.id === store.me ? `${m.name} (me)` : m.name);
-// Tên dài viết gọn kiểu N.V. Long để nút người vừa nửa hàng; tên đủ nằm trong chú thích và cho trình đọc màn hình.
-export const short = (name) => { const w = name.trim().split(/\s+/); return name.length <= 11 || w.length < 2 ? name : `${w.slice(0, -1).map((x) => [...x][0].toLocaleUpperCase('vi')).join('.')}. ${w.at(-1)}`; };
-export const nick = (m) => (m.id === store.me ? label(m) : short(m.name));
+const label = (m) => (m.id === store.me ? `${called(m)} (me)` : called(m));
+// Tên dài viết gọn kiểu N.V. Long để nút người vừa nửa hàng; tên đủ nằm trong chú thích và cho trình đọc màn hình. Tên có ngoặc thì phần ngoài ngoặc đã là tên gọn.
+export const short = (m) => { const n = called(m), w = n.split(' '); return n !== m.name || /[(（]/.test(n) || n.length <= 11 || w.length < 2 ? n : `${w.slice(0, -1).map((x) => [...x][0].toLocaleUpperCase('vi')).join('.')}. ${w.at(-1)}`; };
+// Tên trên thanh chọn người: chỉ phần ngoài ngoặc, tên mình không viết tắt.
+export const nick = (m) => (m.id === store.me ? called(m) : short(m));
 // Ô Assignee trong form: options hiện sẵn, more hiện khi bấm More.
 function assignees(keep, blank) {
   const [top, rest] = team(5, keep), pair = (m) => [m.id, label(m)];
@@ -44,7 +60,13 @@ export const group = (name, title, body, side = '') => `<section class="opt o-${
 const nowButton = (away) => `<button id="opt-now" class="tonow${away ? ' away' : ''}" data-act="now">${icon('today')}Today</button>`;
 export function peopleGroup(limit = 9) {
   const [top, rest] = team(limit, ui.member), one = (id, html, name = '') => `<button id="opt-m-${esc(id || 'all')}"${name ? ` title="${esc(name)}" aria-label="${esc(name)}"` : ''} data-act="who" data-id="${esc(id)}" aria-pressed="${ui.member === id}">${html}</button>`;
-  return group('people', 'People', `<div class="faces">${one('', `<span class="av sm t-slate" aria-hidden="true">${icon('users')}</span><span>Everyone</span>`)}${[...top, ...(ui.everyone ? rest : [])].map((m) => one(m.id, `${avatar(m, true)}<span>${esc(nick(m))}</span>`, nick(m) === label(m) ? '' : m.name)).join('')}${rest.length ? `<button id="opt-more" class="more" data-act="everyone">${ui.everyone ? 'Show fewer' : `+${rest.length} more`}</button>` : ''}</div>`);
+  return group('people', 'People', `<div class="faces">${one('', `<span class="av sm t-slate" aria-hidden="true">${icon('users')}</span><span>Everyone</span>`)}${[...top, ...(ui.everyone ? rest : [])].map((m) => one(m.id, `${avatar(m, true)}<span>${esc(nick(m))}</span>`, m.id === store.me ? `${m.name}, you` : nick(m) === m.name ? '' : m.name)).join('')}${rest.length ? `<button id="opt-more" class="more" data-act="everyone">${ui.everyone ? 'Show fewer' : `+${rest.length} more`}</button>` : ''}</div>`);
+}
+// Lọc theo thẻ: các thẻ có trong việc của người đang chọn, dùng nhiều đứng trước, kèm số việc. Bấm lần nữa thì bỏ lọc.
+export function tagGroup(limit = 6) {
+  const on = tagKey(tagNow()), all = tagUse(store.all('tasks'), (t) => !ui.member || t.memberId === ui.member), list = all.filter((x) => x.n || x.key === on); if (!all.length) return '';
+  const few = list.length > limit + 1 ? list.slice(0, limit) : list, now = list.find((x) => x.key === on), show = ui.tags ? list : now && !few.includes(now) ? [...few.slice(0, -1), now] : few;
+  return group('tags', 'Tags', list.length ? `<div class="tagset">${show.map((x) => `<button id="opt-g-${esc(encodeURIComponent(x.key))}" class="${tagTone(x.name)}" data-act="by-tag" data-n="${esc(x.name)}" aria-pressed="${x.key === on}" aria-label="Tag ${esc(x.name)}, ${x.n} task${x.n === 1 ? '' : 's'}" title="${esc(x.name)}"><span class="hash">${esc(x.name)}</span><b>${x.n}</b></button>`).join('')}${list.length > few.length ? `<button id="opt-tags" class="more" data-act="tags">${ui.tags ? 'Show fewer' : `+${list.length - show.length} more`}</button>` : ''}</div>` : '<p class="muted">No tags on these tasks.</p>');
 }
 // Bảy ngày trong tuần đang xem, từ thứ Hai: thấy ngay thứ, cuối tuần, ngày lễ và hôm nay.
 function dayGroup() {
@@ -61,6 +83,7 @@ const priorityField = (v) => ({ name: 'priority', label: 'Priority', type: 'duo'
 const importantField = (v) => ({ name: 'important', label: 'Important', type: 'duo', options: IMPORTANCE, value: levelOf(IMPORTANCE, v), icon: 'star', tone: 'lilac', half: true });
 // Ô link tìm luôn được tài liệu trong Library theo tên.
 const linksField = (v) => ({ name: 'links', label: 'Links to files or reports', type: 'links', value: v, find: hasNew() && store.all('library').length ? (q) => docsLike(q, store.all('library')) : null });
+const tagsField = (v) => ({ name: 'tags', label: 'Tags', type: 'tags', value: v, use: tagUse(store.all('tasks')) });
 const noteField = (v) => ({ name: 'note', label: 'Notes', type: 'area', value: v, rows: 2 });
 // Lý do kẹt chỉ đi cùng trạng thái Blocked: việc hết kẹt thì bỏ lý do cũ. Bản schema.sql cũ không cho Member ghi mục này.
 const withReason = (t, why) => { const b = t.status === 'blocked' ? why ?? t.blocker ?? '' : ''; return !hasExtras() || b === (t.blocker ?? '') ? t : { ...t, blocker: b }; };
@@ -69,11 +92,13 @@ const flags = (t) => [t.priority === 'high' ? ['t-butter', 'High priority', 'fla
 
 // Lưu một việc mới. Member giao cho người khác thì việc đứng tên mình cho tới khi người đó nhận. subs: danh sách việc nhỏ lấy từ form.
 export async function createTask({ subs, status = 'todo', ...v }, id = newId('t')) {
+  if (!v.tags?.length || !hasTags()) delete v.tags;
   const at = now(), t = { id, status, progress: status === 'done' ? 100 : 0, start: v.start, end: v.end, memberId: store.me };
   const all = isManager() ? { ...t, ...v } : askFor(t, v, store.me, at), list = JSON.parse(subs || '[]');
   await store.save('tasks', list.length ? fromSubs({ ...all, ...takeSubs(all, list, store.me, at, isManager()) }) : all); visit(id); return id;
 }
-export const created = (memberId, text = 'Task created') => (!isManager() && memberId !== store.me ? `${text}. Waiting for ${who(memberId)} to accept` : text);
+// Việc giao cho người khác có thể không hiện ở màn hình đang lọc theo mình, nên câu báo nói rõ việc đó của ai.
+export const created = (memberId, text = 'Task created') => { const m = store.get('members', memberId); return memberId === store.me ? text : !isManager() ? `${text}. Waiting for ${who(memberId)} to accept` : `${text} ${m ? `for ${called(m)}` : 'without an assignee'}`; };
 // Tạo nhanh: chỉ cần gõ tên. Mọi mục khác đã có sẵn lựa chọn mặc định, bấm để đổi. p: thuộc tính có sẵn khi mở từ nút (+).
 export function newTask(p = {}) {
   const id = newId('t'), day = today(), lock = !isManager(), memberId = p.memberId ?? store.me;
@@ -83,10 +108,10 @@ export function newTask(p = {}) {
       { name: 'title', label: 'Task name', value: p.title ?? '', required: true, auto: 'off', names: usedNames() },
       { name: 'memberId', label: 'Assignee', type: 'person', ...assignees(memberId, !lock), value: memberId, hint: lock ? HANDOVER : '' },
       { type: 'dates', label: 'Start date', label2: DUE, start: p.start ?? day, end: p.end ?? addDays(day, 1) },
-      priorityField(p.priority), importantField(p.important), ...(hasNew() ? [subsField({ memberId }, lock)] : []), linksField([]), noteField(''),
+      priorityField(p.priority), importantField(p.important), ...(hasTags() ? [tagsField(p.tags)] : []), ...(hasNew() ? [subsField({ memberId }, lock)] : []), linksField([]), noteField(''),
     ],
     check: checkTask,
-    onSave: ({ links, ...v }) => createTask({ ...v, links: splitLinks(links), status: p.status }, id),
+    onSave: ({ links, tags, ...v }) => createTask({ ...v, tags: JSON.parse(tags || '[]'), links: splitLinks(links), status: p.status }, id),
   });
   if (lock) { const show = () => { f.querySelector('#h-memberId').hidden = f.elements.memberId.value === store.me; }; f.addEventListener('change', show); show(); }
 }
@@ -98,6 +123,7 @@ export function editTask(id, draft) {
   // Việc của mình: Member sửa ngay được tên, ưu tiên, tiến độ, ghi chú, link. Đổi ngày, giao người khác, xóa thì gửi yêu cầu. Việc của người khác thì chỉ xem.
   const tag = tagFor('tasks', t.id), view = !canUpdate(t), ask = !isManager(), lock = view || (ask && !hasRequests()), asks = Object.entries(t.asks ?? {});
   const only = (off, field, html) => (off ? { label: field.label, half: field.half, name: field.name, fixed: html } : field), [k, n] = subCount(t);
+  const tags = tagsOf(t), noTags = lock || !hasTags();
   const subs = !hasNew() || lock && !n ? [] : lock ? [{ type: 'html', html: `<div class="fld"><span class="lab">Sub tasks <output>${k}/${n}</output></span>${subList(t, 'dk')}</div>` }] : [subsField(t, ask)];
   // Member giao việc nhỏ cho người khác thì cũng là một yêu cầu.
   const gives = (list) => JSON.parse(list || '[]').some((s) => !s.to && s.memberId && s.memberId !== store.me && s.memberId !== subsOf(t).find((x) => x.id === s.id)?.memberId);
@@ -110,15 +136,16 @@ export function editTask(id, draft) {
       ...(lock ? [{ name: 'start', label: 'Start date', half: true, fixed: esc(dmy(t.start)) }, { name: 'end', label: DUE, half: true, fixed: esc(dmy(t.end)) }] : [{ type: 'dates', label: 'Start date', label2: DUE, start: t.start, end: t.end }]),
       ...(ask && !lock ? [{ type: 'html', html: '<div class="why" hidden><p class="tip">A supervisor or an admin must approve new dates. The current dates stay until then.</p>' }, { name: 'why', label: 'Reason for the new dates (optional)', value: '' }, { type: 'html', html: '</div>' }] : []),
       only(lock, priorityField(t.priority), nameOf(PRIORITIES, levelOf(PRIORITIES, t.priority))), only(lock || !hasExtras(), importantField(t.important), nameOf(IMPORTANCE, levelOf(IMPORTANCE, t.important))),
+      ...(noTags && !tags.length ? [] : [only(noTags, tagsField(tags), `<span class="tags">${tags.map(tagPill).join('')}</span>`)]),
       ...subs,
       only(view, { name: 'progress', label: 'Progress', type: 'progress', value: t.progress }, `<div class="${esc(t.status)}">${meter(t.progress)}</div>`),
       ...(!view ? [{ type: 'blocked', value: t.status === 'blocked', reason: t.blocker, why: hasExtras() }] : t.status === 'blocked' ? [{ name: 'blocked', label: 'Blocked, needs help', fixed: esc(t.blocker || 'No reason given') }] : []),
       only(view, linksField(t.links), linkList(t.links) || 'No links'), only(view, noteField(t.note), esc(t.note) || 'No notes'),
     ],
     check: checkTask,
-    onSave: view ? null : async ({ progress, blocked, blocker, links, subs, ...rest }, force) => {
+    onSave: view ? null : async ({ progress, blocked, blocker, links, subs, tags: marks, ...rest }, force) => {
       let cur = t; if (force && ask) { await store.refresh(); cur = store.get('tasks', t.id) ?? t; } // ghi đè nhưng không kéo lùi phần đã được duyệt
-      const v = { ...(lock ? { note: rest.note } : rest), links: splitLinks(links) };
+      const v = { ...(lock ? { note: rest.note } : rest), links: splitLinks(links) }, list = noTags ? null : JSON.parse(marks || '[]'); if (list && (list.length || cur.tags)) v.tags = list;
       const next = lock ? { ...cur, ...v } : ask ? askFor({ ...cur, start: t.start, end: t.end, memberId: t.memberId }, v, store.me, now()) : settle(cur, v);
       if (ask) Object.assign(next, { start: cur.start, end: cur.end, memberId: cur.memberId });
       if (subs !== undefined) Object.assign(next, takeSubs(next, JSON.parse(subs), store.me, now(), !ask));
@@ -190,7 +217,7 @@ export function dailyUpdate(taskId) {
   });
 }
 
-export const oldDb = () => (oldDatabase() ? `<p class="warn"><b>The database needs an update.</b> Run the latest supabase/schema.sql in the Supabase SQL Editor. Until then, ${!hasRequests() ? 'members cannot create tasks or send requests' : access.schema < 3 ? 'members cannot change Important or write why a task is blocked' : 'sub tasks, the Library and notifications stay off'}. Your data is kept.</p>` : '');
+export const oldDb = () => (oldDatabase() ? `<p class="warn"><b>The database needs an update.</b> Run the latest supabase/schema.sql in the Supabase SQL Editor. Until then, ${!hasRequests() ? 'members cannot create tasks or send requests' : access.schema < 3 ? 'members cannot change Important or write why a task is blocked' : !hasNew() ? 'sub tasks, the Library and notifications stay off' : 'members cannot add tags or change their own name and department'}. Your data is kept.</p>` : '');
 
 /* ---------- Summary: mỗi việc một dòng gồm người, tên, hạn và %. Vạch dưới chạy theo tiến độ ---------- */
 const slim = (t, lead, acts, { p = t.progress, day, tag = 'article', more = '', mark = '' } = {}) => {
@@ -208,31 +235,32 @@ export function todayView() {
   const open = store.all('tasks').filter((t) => (t.start <= day && t.status !== 'done') || ups.some((u) => u.taskId === t.id));
   const groups = [...store.all('members').sort((a, b) => (a.id === store.me ? -1 : b.id === store.me ? 1 : a.name.localeCompare(b.name, 'vi'))), { id: '', name: 'Unassigned', role: '' }]
     .map((m) => ({ m, list: open.filter((t) => (store.get('members', t.memberId) ? t.memberId : '') === m.id).sort(byEnd), subs: given.filter((x) => x.s.memberId === m.id) })).filter((g) => (g.list.length || g.m.id) && (!ui.member || g.m.id === ui.member));
-  const withWork = groups.filter((g) => g.m.id && g.list.length), sent = withWork.filter((g) => ups.some((u) => u.memberId === g.m.id));
-  const late = open.filter((t) => isLate(t, day)).length, stuck = open.filter((t) => t.status === 'blocked').length;
+  // Số liệu ở trên đi theo người đang chọn. Xem một người thì ô đầu đếm số việc đã cập nhật thay cho số người.
+  const seen = ui.member ? groups.flatMap((g) => g.list) : open, withWork = groups.filter((g) => g.m.id && g.list.length), sent = withWork.filter((g) => ups.some((u) => u.memberId === g.m.id));
+  const late = seen.filter((t) => isLate(t, day)).length, stuck = seen.filter((t) => t.status === 'blocked').length;
   const x = holidayOn(day);
   const update = (t, u, html, cls = '') => (canUpdate(t) ? `<button id="up-${esc(t.id)}" class="${cls}" data-act="update" data-id="${esc(t.id)}"${cls ? ` aria-label="${u ? 'Edit the update for' : 'Update'} ${esc(t.title)}" title="${u ? 'Edit the update' : 'Update'}"` : ''}>${html}</button>` : '');
   const state = (t) => `<span class="st" title="${nameOf(STATUSES, t.status)}">${{ blocked: icon('alert'), done: icon('check') }[t.status] ?? '<i></i>'}<span class="sr">${nameOf(STATUSES, t.status)}</span></span>`;
   const row = (t) => { const u = ups.find((x) => x.taskId === t.id), p = u?.progress ?? t.progress;
     if (small) return slim(t, state(t), update(t, u, icon('edit'), 'plus') + addLike(t), { p, day, tag: 'li' });
-    return `<li class="${esc(t.status)}" data-id="${esc(t.id)}"><div class="what"><button class="link" data-act="task" data-id="${esc(t.id)}">${esc(t.title)}</button><small>${pill(t.status, nameOf(STATUSES, t.status))}${flags(t)}<span class="${isLate(t, day) ? 'late' : ''}">${isLate(t, day) ? 'Overdue since ' : 'Due '}${dm(t.end)}</span></small>${subBar(t)}</div>
+    return `<li class="${esc(t.status)}" data-id="${esc(t.id)}"><div class="what"><button class="link" data-act="task" data-id="${esc(t.id)}">${esc(t.title)}</button><small>${pill(t.status, nameOf(STATUSES, t.status))}${flags(t)}<span class="${isLate(t, day) ? 'late' : ''}">${isLate(t, day) ? 'Overdue since ' : 'Due '}${dm(t.end)}</span></small>${tagRow(t)}${subBar(t)}</div>
     ${meter(p)}
     <div class="said">${u ? `${esc(u.done)}${u.issue ? `<em>Issue: ${esc(u.issue)}</em>` : ''}` : '<span class="muted">No update for this day</span>'}${u?.issue && u.issue === t.blocker ? '' : reason(t)}${linkList([...new Set([...(u?.links ?? []), ...(t.links ?? [])])])}</div>
     <div class="rowacts">${update(t, u, u ? 'Edit' : 'Update')}${addLike(t)}</div></li>`; };
   const part = ({ t, s }) => `<li class="given">${subTick(t, s)}<small>${pill('t-lilac', 'Sub task', 'steps')}<span>of <button class="link" data-act="task" data-id="${esc(t.id)}" title="${esc(t.title)}">${esc(t.title)}</button></span>${subNote({ ...s, end: s.end || t.end }, s.memberId)}</small></li>`;
   return `${head(`Daily progress, ${weekday(day)} ${dmy(day)}`, dayGroup(), peopleGroup(4))}
   ${x ? `<p class="holnote">${icon('star')}<span><b>${esc(x.name)}</b>${x.start === x.end ? '' : `, ${dates(x.start, x.end)}`}${x.note ? `. ${esc(x.note)}` : ''}</span></p>` : ''}
-  <dl class="figures">${figure('t-lilac', 'users', 'People updated', `${sent.length}/${withWork.length}`)}${figure('t-blue', 'list', 'Open tasks', open.filter((t) => t.status !== 'done').length)}${figure(late ? 't-rose' : 't-mint', late ? 'clock' : 'check', 'Overdue', late)}${figure(stuck ? 't-peach' : 't-mint', stuck ? 'alert' : 'check', 'Blocked', stuck)}</dl>
+  <dl class="figures">${ui.member ? figure('t-lilac', 'edit', 'Tasks updated', `${seen.filter((t) => ups.some((u) => u.taskId === t.id)).length}/${seen.length}`) : figure('t-lilac', 'users', 'People updated', `${sent.length}/${withWork.length}`)}${figure('t-blue', 'list', 'Open tasks', seen.filter((t) => t.status !== 'done').length)}${figure(late ? 't-rose' : 't-mint', late ? 'clock' : 'check', 'Overdue', late)}${figure(stuck ? 't-peach' : 't-mint', stuck ? 'alert' : 'check', 'Blocked', stuck)}</dl>
   ${oldDb()}${requestsPanel()}
-  <div class="people">${groups.map(({ m, list, subs }) => `<section class="person"><div class="phead">${avatar(m)}<h3>${esc(m.name)}<small>${esc(m.role)}</small></h3>${m.id && list.length ? (ups.some((u) => u.memberId === m.id) ? pill('t-mint', 'Updated', 'check') : pill('t-slate', 'Not updated', 'clock')) : ''}${plus('who', m.id, m.id ? `Add a task for ${m.name}` : 'Add a task without an assignee')}</div>${list.length || subs.length ? `<ul class="rows">${list.map(row).join('')}${subs.map(part).join('')}</ul>` : '<p class="muted">No open tasks.</p>'}</section>`).join('') || '<p class="empty">No members yet. Add people in Data.</p>'}</div>`;
+  <div class="people">${groups.map(({ m, list, subs }) => `<section class="person"><div class="phead">${avatar(m)}<h3>${esc(m.name)}<small>${esc(m.role)}</small></h3>${m.id && list.length ? (ups.some((u) => u.memberId === m.id) ? pill('t-mint', 'Updated', 'check') : pill('t-slate', 'Not updated', 'clock')) : ''}${plus('who', m.id, m.id ? `Add a task for ${m.name}` : 'Add a task without an assignee')}</div>${list.length || subs.length ? `<ul class="rows">${list.map(row).join('')}${subs.map(part).join('')}</ul>` : `<p class="muted">No open tasks.${ui.member ? ` ${showAll()}` : ''}</p>`}</section>`).join('') || '<p class="empty">No members yet. Add people in Data.</p>'}</div>`;
 }
 
 const bigCard = (t) => { const can = canUpdate(t), wait = Object.keys(t.asks ?? {}).length; return `<article class="card" data-id="${esc(t.id)}" data-end="${esc(t.end)}"${can ? ' data-move' : ''}>${flags(t) || wait ? `<p class="flags">${flags(t)}${wait ? pill('t-slate mark', 'Waiting for approval', 'clock') : ''}</p>` : ''}<button class="link" data-act="task" data-id="${esc(t.id)}">${esc(t.title)}</button>
-    <p class="owner">${avatar(store.get('members', t.memberId), true)}<span>${esc(who(t.memberId))}</span>${addLike(t)}</p>${meter(t.progress)}${subBar(t)}${reason(t)}${linkList(t.links)}
+    <p class="owner">${avatar(store.get('members', t.memberId), true)}<span>${esc(who(t.memberId))}</span>${addLike(t)}</p>${tagRow(t)}${meter(t.progress)}${subBar(t)}${reason(t)}${linkList(t.links)}
     <footer><small class="${isLate(t) ? 'late' : ''}">${isLate(t) ? 'Overdue since ' : 'Due '}${dm(t.end)}</small><select id="st-${esc(t.id)}" data-change="status" data-id="${esc(t.id)}" aria-label="Status of ${esc(t.title)}"${can ? '' : ' disabled'}>${options(STATUSES, t.status)}</select></footer></article>`; };
 export function kanbanView() {
   const list = chosen(), card = isBrief() ? slimCard : bigCard;
-  return `${head('Kanban', peopleGroup())}
+  return `${head('Kanban', peopleGroup(), tagGroup())}${alone(list)}
   <div class="board">${STATUSES.map(([key, label]) => { const cards = list.filter((t) => t.status === key).sort(byEnd); return `<section class="col ${key}" data-drop="${key}"><h3>${label}<b>${cards.length}</b>${plus('status', key, `Add a task to ${label}`)}</h3><div class="cards" data-keep="${key}">${cards.map(card).join('')}<p class="muted">${isManager() ? 'Drag a card here' : 'No tasks'}</p></div></section>`; }).join('')}</div>`;
 }
 export const setStatus = async (id, status) => {
@@ -254,8 +282,8 @@ const dayWidth = () => (ui.zoom === 'day' ? 34 : 12);
 const fitDays = () => Math.ceil((document.getElementById('view').clientWidth - 72 - (innerWidth >= 1680 ? 340 : innerWidth > 900 ? 260 : 132)) / dayWidth());
 export function ganttView() {
   const list = chosen().filter((t) => t.start && t.end), w = dayWidth(), now = today(), small = isBrief();
-  const top = head('Gantt', group('zoom', 'Time scale', `<div class="seg">${[['day', 'Day'], ['week', 'Week']].map(([k, l]) => `<button id="opt-z-${k}" data-act="zoom" data-n="${k}" aria-pressed="${ui.zoom === k}">${l}</button>`).join('')}</div>`, nowButton(false)), peopleGroup());
-  if (!list.length) return `${top}<p class="empty">No tasks to show yet.</p>`;
+  const top = head('Gantt', group('zoom', 'Time scale', `<div class="seg">${[['day', 'Day'], ['week', 'Week']].map(([k, l]) => `<button id="opt-z-${k}" data-act="zoom" data-n="${k}" aria-pressed="${ui.zoom === k}">${l}</button>`).join('')}</div>`, nowButton(false)), peopleGroup(), tagGroup());
+  if (!list.length) return `${top}${alone(list) || '<p class="empty">No tasks to show yet.</p>'}`;
   const from = monday(list.reduce((m, t) => (t.start < m ? t.start : m), now)), last = list.flatMap((t) => [t.end, ...subsOf(t).map((s) => s.end || '')]).reduce((m, d) => (d > m ? d : m), now);
   const total = Math.min(800, Math.max(diffDays(from, last) + 8, fitDays(), 28)); ui.start = from;
   const days = Array.from({ length: total }, (_, i) => addDays(from, i));
@@ -274,7 +302,7 @@ export function ganttView() {
   <div class="grow ghead"><div class="gname"></div><div class="gtrack">${months.map((m) => `<span class="mon" style="width:${m.n * w}px">${m.n * w > 80 ? `<b>${monthYear(m.k)}</b>` : ''}</span>`).join('')}</div></div>
   ${off.length ? `<div class="grow ghead hols"><div class="gname">Holidays</div><div class="gtrack">${off.map((x, i) => `<b title="${tip(x)}" style="left:${x.at * w}px;min-width:${x.n * w}px;max-width:${((off[i + 1]?.at ?? total) - x.at) * w}px">${esc(x.name)}</b>`).join('')}</div></div>` : ''}
   <div class="grow ghead days"><div class="gname">Task</div><div class="gtrack">${days.map((d) => (ui.zoom === 'day' ? dayCell(d) : parse(d).getDay() === 1 ? weekCell(d) : '')).join('')}</div></div>
-  ${groups.map((g) => `<div class="grow ggroup"><div class="gname">${avatar(store.get('members', g.id), true)}<span>${esc(g.name)}</span>${plus('who', g.id, g.id ? `Add a task for ${g.name}` : 'Add a task without an assignee')}</div><div class="gtrack"></div></div>${g.list.map((t) => { const x = diffDays(from, t.start), n = Math.max(1, diffDays(t.start, t.end) + 1); return `<div class="grow"><div class="gname">${fold(t)}<button class="link" data-act="task" data-id="${esc(t.id)}" title="${esc(t.title)}">${esc(t.title)}</button>${addLike(t)}</div><div class="gtrack"><div class="gbar ${esc(t.status)}${isLate(t) ? ' overdue' : ''}" data-id="${esc(t.id)}" title="${esc(t.title)}: ${dm(t.start)} to ${dm(t.end)}, ${num(t.progress)}%" style="left:${x * w}px;width:${n * w - 2}px;--p:${clamp(num(t.progress), 0, 100)}"><i></i><b>${num(t.progress)}%</b><u></u></div></div></div>${!small && unfolded(t.id) ? subsOf(t).map((s) => part(t, s)).join('') : ''}`; }).join('')}`).join('')}
+  ${groups.map((g) => `<div class="grow ggroup"><div class="gname">${avatar(store.get('members', g.id), true)}<span>${esc(g.name)}</span>${plus('who', g.id, g.id ? `Add a task for ${g.name}` : 'Add a task without an assignee')}</div><div class="gtrack"></div></div>${g.list.map((t) => { const x = diffDays(from, t.start), n = Math.max(1, diffDays(t.start, t.end) + 1); return `<div class="grow"><div class="gname">${fold(t)}<button class="link" data-act="task" data-id="${esc(t.id)}" title="${esc([t.title, tagsOf(t).map((x) => `#${x}`).join(' ')].filter(Boolean).join('\n'))}">${esc(t.title)}</button>${addLike(t)}</div><div class="gtrack"><div class="gbar ${esc(t.status)}${isLate(t) ? ' overdue' : ''}" data-id="${esc(t.id)}" title="${esc(t.title)}: ${dm(t.start)} to ${dm(t.end)}, ${num(t.progress)}%" style="left:${x * w}px;width:${n * w - 2}px;--p:${clamp(num(t.progress), 0, 100)}"><i></i><b>${num(t.progress)}%</b><u></u></div></div></div>${!small && unfolded(t.id) ? subsOf(t).map((s) => part(t, s)).join('') : ''}`; }).join('')}`).join('')}
   <div class="gnow" style="--x:${diffDays(from, now)}"></div></div></div>
   <p class="legend"><span class="k doing">In progress</span><span class="k blocked">Blocked</span><span class="k done">Done</span><span class="k todo">To do</span><span class="k overdue">Red outline: overdue</span><span class="k weekend">Weekend</span><span class="k holiday">Holiday</span>${!small && list.some((t) => unfolded(t.id) && subsOf(t).length) ? '<span><i class="gdue"></i>Sub task due</span>' : ''}</p>`;
 }

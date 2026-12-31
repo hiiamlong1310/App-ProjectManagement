@@ -10,6 +10,7 @@ export function sampleData() {
     t4: [['Draft the photo guide', '', '', 2], ['Collect good and bad samples', 'm3', '', 1], ['Take photos of the samples', 'm1', 1], ['Review with production', '', 2]],
     t7: [['Book the calibration kit', '', 1], ['Clean the lenses'], ['Compare with the reference board', '', 4]],
   };
+  const tags = { t1: ['Line B', 'Installation'], t2: ['Line B', 'New model'], t3: ['New model'], t4: ['Audit', 'Quality'], t5: ['Training'], t6: ['Quality'], t7: ['Installation', 'Quality'], t8: ['Audit'], t10: ['Audit', 'New model', 'Quality'] };
   const sub = (owner) => ([title, memberId = '', end = '', done = ''], i) => ({ id: `s${i + 1}`, title, memberId, end: end === '' ? '' : d(end), done: done !== '', ...(done === '' ? {} : { doneBy: memberId || owner, doneAt: ago(done * DAY) }) });
   const tasks = [
     ['t1', 'Install component mounter 2', 'm1', -9, -1, 'doing', 80, 'high'], ['t2', 'Trial run of new model on Line B', 'm3', -4, 3, 'doing', 45, 'high'],
@@ -17,7 +18,7 @@ export function sampleData() {
     ['t5', 'Train night shift operators', 'm3', 2, 7, 'todo', 0, 'normal'], ['t6', 'Analyze surface scratch defects', 'm4', -5, 0, 'doing', 70, 'high'],
     ['t7', 'Calibrate optical inspection machine', 'm1', 1, 4, 'todo', 0, 'normal'], ['t8', 'Update Line C flow diagram', 'm2', -12, -5, 'done', 100, 'normal'],
     ['t9', 'Order spare nozzles', 'm1', -10, -6, 'done', 100, 'normal'], ['t10', 'Assess process capability', 'm2', 4, 11, 'todo', 0, 'normal'],
-  ].map(([id, title, memberId, s, e, status, progress, priority]) => ({ id, title, memberId, start: d(s), end: d(e), status, progress, priority, important: ['t1', 't3', 't10'].includes(id) ? 'high' : 'low', blocker: id === 't3' ? 'Waiting for lab measurements' : '', note: '', ...(subs[id] ? { subs: subs[id].map(sub(memberId)) } : {}),
+  ].map(([id, title, memberId, s, e, status, progress, priority]) => ({ id, title, memberId, start: d(s), end: d(e), status, progress, priority, important: ['t1', 't3', 't10'].includes(id) ? 'high' : 'low', blocker: id === 't3' ? 'Waiting for lab measurements' : '', note: '', ...(tags[id] ? { tags: tags[id] } : {}), ...(subs[id] ? { subs: subs[id].map(sub(memberId)) } : {}),
     ...(id === 't3' ? { asks: { dates: { by: 'm2', at: ago(8), start: d(-6), end: d(4), why: 'The lab needs three more days' } } } : {}) }));
   const updates = [['m1', 't1', 0, 80, 'Conveyor aligned, speed test remaining', ''], ['m3', 't2', 0, 45, 'Ran the first 400 panels', ''], ['m2', 't3', 0, 60, 'Tested 3 temperature levels', 'Waiting for lab measurements'], ['m4', 't6', -1, 70, 'Narrowed the defect down to tray loading', ''],
     ['m2', 't8', -11, 25, 'Collected the current drawings', ''], ['m2', 't8', -8, 60, 'Walked the line with production', ''], ['m2', 't8', -5, 100, 'Released the new diagram', ''], ['m1', 't9', -9, 30, 'Asked two suppliers for prices', ''], ['m1', 't9', -6, 100, 'Order placed', ''],

@@ -4,8 +4,8 @@ import { holidays, saveHolidays, missingYear, vietnam } from '../holidays.js';
 import { parseShareLink } from '../link.js';
 import { folderSupported } from '../adapters/folder.js';
 import { form, options, people, tagFor, avatar, pill, message, toast, quick, seek } from '../ui.js';
-import { access, isAdmin, isManager, ROLES } from '../access.js';
-import { oldDb } from './tasks.js';
+import { access, isAdmin, isManager, canRename, ROLES } from '../access.js';
+import { oldDb, mineFirst } from './tasks.js';
 import { nameOf } from '../model.js';
 import * as auth from '../auth.js';
 
@@ -17,18 +17,20 @@ export const ui = { link: savedLink(), note: '', waiting: null, accounts: [] };
 /* Màn hình Settings khi dùng Supabase: tài khoản của mình, danh sách tài khoản (chỉ admin) và các danh mục. */
 const TONE = { admin: 't-lilac', supervisor: 't-blue', member: 't-mint' };
 export async function loadAccounts() { ui.accounts = isAdmin() ? await auth.listAccounts() : []; }
+// Nút gạt: mở app thì các tab chọn sẵn chính mình hay Everyone.
+const mineSwitch = () => `<label class="sw pref t-mint"><input type="checkbox" role="switch" id="mine-first" data-change="mine-first"${mineFirst() ? ' checked' : ''}${store.me ? '' : ' disabled'}><i aria-hidden="true"></i><span>Show my tasks by default<small>Today, Kanban, Gantt, Eisenhower and Report open with your name selected instead of Everyone. Saved on this device.</small></span></label>`;
 const sorted = (coll) => store.all(coll).sort((a, b) => a.name.localeCompare(b.name, 'vi'));
 export function teamView() {
   const p = store.project, me = store.get('members', access.memberId), edit = isManager();
   const chip = (act, x, html) => `<li>${edit ? `<button data-act="${act}" data-id="${esc(x.id)}">${html}</button>` : `<span>${html}</span>`}</li>`;
-  const mine = `<section class="panel me">${avatar(me)}<div><h3>${esc(me?.name ?? access.email)}</h3><p>${esc(access.email)} ${pill(TONE[access.role], nameOf(ROLES, access.role))}</p></div><p class="acts"><button data-act="password">Change password</button><button data-act="signout">Sign out</button></p></section>`;
+  const mine = `<section class="panel me">${avatar(me)}<div><h3>${esc(me?.name ?? access.email)}</h3>${me?.role ? `<p>${esc(me.role)}</p>` : ''}<p>${esc(access.email)} ${pill(TONE[access.role], nameOf(ROLES, access.role))}</p></div><p class="acts">${me && canRename() ? '<button data-act="profile">Edit profile</button>' : ''}<button data-act="password">Change password</button><button data-act="signout">Sign out</button></p>${mineSwitch()}</section>`;
   const accounts = isAdmin() ? `<section class="panel accounts"><div class="bar"><h3>Accounts</h3><button class="primary" data-act="account">Add account</button></div>
     <p class="muted">Anyone can create an account from the sign-in screen. ${access.autoApprove ? 'New people get in right away as Member.' : 'New people see nothing until you approve them.'} You can also add someone yourself, and they get a code by email.</p>
     <label class="check"><input type="checkbox" id="auto-approve" data-change="auto-approve"${access.autoApprove ? ' checked' : ''}> Let new people in without approval</label>
     ${access.autoApprove ? '<p class="warn">Anyone on the internet who finds this page can register and read all project data.</p>' : ''}
     ${ui.note ? `<p class="err" role="alert">${esc(ui.note)}</p>` : ''}
     <div class="scroll"><table><thead><tr><th>Name</th><th>Email</th><th>Access level</th><th>Status</th><th aria-label="Actions"></th></tr></thead><tbody>${ui.accounts.map((a) => `<tr><td><button class="link" data-act="account" data-id="${esc(a.email)}">${esc(store.get('members', a.member_id)?.name ?? a.name ?? a.email)}</button></td><td>${esc(a.email)}</td><td>${a.pending || a.email === access.email ? pill(TONE[a.role], nameOf(ROLES, a.role)) : `<div class="seg" role="group" aria-label="Access level of ${esc(a.name ?? a.email)}">${LEVELS.map(([k, l]) => `<button class="${TONE[k]}" data-act="level" data-id="${esc(a.email)}" data-n="${k}" aria-pressed="${a.role === k}">${l}</button>`).join('')}</div>`}</td><td class="nw">${a.pending ? pill('t-peach', 'Waiting', 'clock') : a.active ? (a.joined ? pill('t-mint', 'Active', 'check') : pill('t-butter', 'Invited', 'clock')) : pill('t-slate', 'Turned off')}</td><td class="nw">${a.pending ? `<button class="primary" data-act="approve" data-id="${esc(a.email)}">Approve</button>` : a.active ? `<button data-act="send-code" data-id="${esc(a.email)}">Send code</button>` : ''}</td></tr>`).join('')}</tbody></table></div>
-    <details><summary>What can each access level do?</summary><ul class="levels"><li>${pill(TONE.admin, 'Admin')} Everything, including adding accounts and changing access levels.</li><li>${pill(TONE.supervisor, 'Supervisor')} Tasks, schedule, members, project details and the Library. Approves requests from members.</li><li>${pill(TONE.member, 'Member')} Sees everything. Creates tasks, updates their own tasks and daily reports, and ticks the sub tasks given to them. New dates, deleting and every change to the Library need approval from a Supervisor or Admin. Giving a task or a sub task to someone else needs approval from that person, a Supervisor or an Admin.</li></ul></details></section>` : '';
+    <details><summary>What can each access level do?</summary><ul class="levels"><li>${pill(TONE.admin, 'Admin')} Everything, including adding accounts and changing access levels.</li><li>${pill(TONE.supervisor, 'Supervisor')} Tasks, schedule, members, project details and the Library. Approves requests from members.</li><li>${pill(TONE.member, 'Member')} Sees everything. Changes their own name and department. Creates tasks, updates their own tasks and daily reports, and ticks the sub tasks given to them. New dates, deleting and every change to the Library need approval from a Supervisor or Admin. Giving a task or a sub task to someone else needs approval from that person, a Supervisor or an Admin.</li></ul></details></section>` : '';
   const project = `<section class="panel me project"><div><h3>Project</h3><p>${esc(p.name)}</p></div>${edit ? '<p class="acts"><button data-act="project">Rename project</button></p>' : ''}</section>`;
   const rest = `<section class="panel"><h3>Members</h3>${edit ? '<p class="muted">People you can assign tasks to. Everyone with an account is here already. Add someone here if they do not need to sign in.</p>' : ''}<ul class="chips">${sorted('members').map((m) => chip('member', m, `${avatar(m, true)}${esc(m.name)}<small>${esc(m.role)}</small>`)).join('')}</ul>${edit ? '<button data-act="member">Add member</button>' : ''}</section>
   ${edit ? '<section class="panel"><h3>Backup</h3><p>Save all project data as one JSON file. The free database plan has no automatic backup, so do this regularly.</p><button data-act="export">Download backup</button></section>' : ''}`;
@@ -54,9 +56,10 @@ export const addVietnam = (year) => quick(() => saveHolidays((list) => [...list,
 const LEVELS = [...ROLES].reverse();
 // Đổi quyền ngay trong bảng. Có hiệu lực ngay ở máy chủ; máy của người đó tự cập nhật trong vòng 5 phút.
 export async function setLevel(email, role) {
-  const a = ui.accounts.find((x) => x.email === email), m = store.get('members', a?.member_id); if (!a || a.role === role) return;
-  ui.note = ''; const name = m?.name ?? a.name ?? email;
-  try { await auth.saveAccount({ email, name, title: m?.role ?? '', role, active: a.active }); await changed(); toast(`${name} is now ${nameOf(ROLES, role)}`); } catch (e) { ui.note = message(e); store.dispatchEvent(new Event('change')); }
+  const a = ui.accounts.find((x) => x.email === email); if (!a || a.role === role) return;
+  ui.note = '';
+  try { await store.refresh(); const m = store.get('members', a.member_id), name = m?.name ?? a.name ?? email; // lấy tên mới nhất, vì người đó có thể vừa tự đổi
+    await auth.saveAccount({ email, name, title: m?.role ?? '', role, active: a.active }); await changed(); toast(`${name} is now ${nameOf(ROLES, role)}`); } catch (e) { ui.note = message(e); store.dispatchEvent(new Event('change')); }
 }
 export const waiting = () => ui.accounts.filter((a) => a.pending).length;
 const changed = async () => { await loadAccounts(); await store.refresh(); store.dispatchEvent(new Event('change')); };
@@ -90,7 +93,9 @@ export function editAccount(email) {
       const to = (a?.email ?? v.email).toLowerCase();
       // Thêm mới mà email đã có thì sẽ ghi đè quyền cũ, nên dừng lại hỏi.
       if (!a && ui.accounts.some((x) => x.email === to) && !ui.justAdded?.has(to)) throw new Error('This email already has an account. Close this form and select the name in the list to edit it.');
-      await auth.saveAccount({ email: to, name: v.name, title: v.title, role: v.role, active: a && !wait ? v.active : true, memberId: v.memberId });
+      // Người đó có thể vừa tự đổi tên: ô nào admin không sửa thì lưu giá trị mới nhất.
+      await store.refresh(); const now = m && store.get('members', m.id), keep = (mine, was, is) => (now && mine === (was ?? '') ? is ?? '' : mine);
+      await auth.saveAccount({ email: to, name: keep(v.name, m?.name, now?.name), title: keep(v.title, m?.role, now?.role), role: v.role, active: a && !wait ? v.active : true, memberId: v.memberId });
       (ui.justAdded ??= new Set()).add(to); await changed();
       if (v.send) await auth.sendCode(to).catch((e) => { throw new Error(`The account was added, but the code was not sent. ${message(e)}`); });
     },
@@ -124,15 +129,16 @@ export function dataView(cfg) {
     ${parsed && !parsed.ok ? `<p class="err">${esc(parsed.error)}</p>` : ''}
     ${parsed?.ok ? `<p class="ok">The folder link is valid. <a href="${esc(parsed.url)}" target="_blank" rel="noopener noreferrer">Open folder</a></p>${parsed.personal ? '<p class="warn">This is a personal OneDrive. If that account is locked, the whole team loses the data. Use a folder in a shared site instead.</p>' : ''}` : ''}
     ${cfg.clientId ? `<p><button data-act="graph"${parsed?.ok ? '' : ' disabled'}>Sign in to Microsoft and connect</button></p>` : '<p>Open the link, then select <b>Sync</b> or <b>Add shortcut to OneDrive</b>. The folder will appear in File Explorer, and you can pick it with <b>Choose folder</b> above.</p>'}</details></section>
-  <section class="panel two"><div><h3>Who are you?</h3><label><span>Name recorded with your edits</span><select id="me" data-change="me">${options(people('Not selected'), store.me)}</select></label></div>
+  <section class="panel two"><div><h3>Who are you?</h3><label><span>Name recorded with your edits</span><select id="me" data-change="me">${options(people('Not selected'), store.me)}</select></label>${mineSwitch()}</div>
   <div><h3>Project</h3><p>${esc(p.name)}</p><button data-act="project">Rename project</button></div></section>
   <section class="panel"><h3>Members</h3><ul class="chips">${people_.map((m) => `<li><button data-act="member" data-id="${esc(m.id)}">${avatar(m, true)}${esc(m.name)}<small>${esc(m.role)}</small></button></li>`).join('')}</ul><button data-act="member">Add member</button></section>
   ${holidayPanel()}
   <section class="panel"><h3>Backup</h3><p>Save all the data currently open as one JSON file.</p><button data-act="export">Download backup</button> ${demo ? '<button data-act="demo-reset">Reset sample data</button>' : ''}</section>`;
 }
-export function editMember(id) {
+// own: người dùng tự sửa tên và bộ phận của mình, ai cũng làm được và không cần duyệt.
+export function editMember(id, own) {
   const old = store.get('members', id), m = old ?? { id: newId('m'), name: '', role: '' }, tag = tagFor('members', m.id);
-  form({ title: old ? 'Edit member' : 'Add member', fields: [{ name: 'name', label: 'Name', value: m.name, required: true }, { name: 'role', label: 'Department or role', value: m.role }], onSave: (v, f) => store.save('members', { ...m, ...v }, tag(f)), onDelete: old ? () => store.remove('members', m.id, tag()) : null });
+  form({ title: own ? 'Edit profile' : old ? 'Edit member' : 'Add member', fields: [{ name: 'name', label: 'Name', value: m.name, required: true, auto: 'off', help: 'You can add a full name in brackets: Minh Tran (Tran Quang Minh). Lists of people then show only Minh Tran.' }, { name: 'role', label: 'Department or role', value: m.role, auto: 'off' }], onSave: (v, f) => store.save('members', { ...m, ...v }, tag(f)), onDelete: old && !own ? () => store.remove('members', m.id, tag()) : null });
 }
 export function editProject() {
   const p = store.project, tag = tagFor('settings', 'project');
