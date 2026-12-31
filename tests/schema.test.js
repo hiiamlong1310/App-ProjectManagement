@@ -43,7 +43,7 @@ async function open() {
 test('schema: quyền Admin, Supervisor, Member', { skip: !PGlite && 'chưa cài pglite' }, async (t) => {
   const { db, as, save, denied, register, confirm, join } = await open();
   const [{ a }] = await as('admin', 'select public.my_account() a');
-  assert.equal(a.role, 'admin'); assert.equal(a.email, 'admin@x.com'); assert.equal(a.schema, 6);
+  assert.equal(a.role, 'admin'); assert.equal(a.email, 'admin@x.com'); assert.equal(a.schema, 7);
 
   await as('admin', `select public.save_account('sup@x.com','Binh','Production','supervisor',true)`);
   await as('admin', `select public.save_account('mem@x.com','Chi','Quality','member',true)`);
@@ -121,6 +121,26 @@ test('schema: quyền Admin, Supervisor, Member', { skip: !PGlite && 'chưa cài
     const h = { id: 'holidays', list: [{ id: 'h1', start: '2027-01-01', end: '2027-01-01', name: 'Company day', note: '' }] };
     const v = await save('sup', 'settings', h); await save('admin', 'settings', { ...h, list: [] }, v); await denied(save('mem', 'settings', h, null, true));
     assert.ok((await as('mem', 'select * from public.records')).some((r) => r.id === 'holidays'));
+  });
+  await t.test('giờ làm việc: Supervisor và Admin sửa, Member chỉ xem', async () => {
+    const h = { id: 'hours', days: [[480, 1080], [480, 1080], [480, 1080], [480, 1080], [480, 1020], null, null] }, v = await save('sup', 'settings', h); await save('admin', 'settings', h, v); await denied(save('mem', 'settings', h, null, true));
+  });
+  await t.test('giờ cần cho mỗi việc: member ghi trong việc của mình, chỉ nhận số phút nguyên', async () => {
+    const n = { ...task, id: 'need1' }; let w = await save('mem', 'tasks', { ...n, need: 90 }); w = await save('mem', 'tasks', { ...n, need: 60000 }, w); w = await save('mem', 'tasks', { ...n, need: 0 }, w); w = await save('mem', 'tasks', n, w);
+    for (const need of [-15, 1.5, 60001, 1e9, '90', null, [90], true]) await denied(save('mem', 'tasks', { ...n, need }, w)); await denied(save('mem', 'tasks', { ...task, id: 't2', memberId: sup, need: 60 }, null, true));
+  });
+  await t.test('lịch trong ngày: member xếp lịch của mình với việc của mình, ai cũng xem được', async () => {
+    const S = (id, task, from, to, more) => ({ id, task, from, to, ...more }), plan = (who, slots, day = '2026-01-02') => ({ id: `${day}_${who}`, date: day, memberId: who, slots }), row = async (id, who = 'admin') => (await as(who, `select data, version::int from public.records where coll = 'plans' and id = $1`, [id]))[0];
+    let w = await save('mem', 'plans', plan(mem, [S('a', 't1', 540, 600)])); w = await save('mem', 'plans', plan(mem, [S('a', 't1', 555, 660), S('b', 't1', 0, 1440)]), w); assert.deepEqual([(await row(plan(mem).id, 'sup')).data.slots.length, (await row(plan(mem).id, 'mem')).data.updatedBy], [2, mem]);
+    await denied(save('mem', 'plans', plan(sup, [S('a', 't2', 540, 600)]))); await assert.rejects(save('mem', 'plans', { ...plan(sup, []), memberId: mem }), /not valid/); await denied(save('mem', 'plans', plan(mem, [S('a', 't2', 540, 600)]), w)); await denied(save('mem', 'plans', plan(mem, [S('a', 'none', 540, 600)]), w)); // lịch người khác, việc người khác, việc không có
+    await denied(save('mem', 'plans', plan(mem, [S('a', 't2', 555, 660)]), w), /access level/); await denied(as('mem', 'select public.remove_record($1,$2,null,true)', ['plans', plan(mem).id])); await denied(as('mem', `select private.plan_shape('{}','x')`)); await denied(as('mem', `select private.member_plan_ok('{}','{}','x')`));
+    for (const slots of ['x', null, {}, [S('a', 't1', 600, 600)], [S('a', 't1', 600, 540)], [S('a', 't1', -15, 60)], [S('a', 't1', 1400, 1441)], [S('a', 't1', '540', 600)], [S('a', 't1', 540.5, 600)], [S('a b', 't1', 540, 600)], [S('a', 't1', 540, 600), S('a', 't1', 700, 800)], [S('a', 't1', 540, 600, { sub: 'x y' })], Array.from({ length: 61 }, (_, i) => S(`s${i}`, 't1', i, i + 1))]) await assert.rejects(save('mem', 'plans', plan(mem, slots), w), /not valid|access level/, JSON.stringify(slots)?.slice(0, 80));
+    for (const x of [{ id: `2026-01-03_${mem}` }, { date: '2026-13-02', id: `2026-13-02_${mem}` }, { memberId: '', id: '2026-01-02_' }, { date: null }]) await assert.rejects(save('sup', 'plans', { ...plan(mem, []), ...x }, null, true), /not valid/, JSON.stringify(x));
+    // Supervisor xếp cho mọi người. Việc đã giao cho người khác: khối cũ dời được, khối mới thì không. Việc nhỏ được giao cũng xếp được.
+    await save('sup', 'tasks', { ...task, id: 'p1' }); w = await save('sup', 'plans', plan(mem, [S('a', 'p1', 540, 600)]), w); const p = (await row('p1')) ?? null; assert.equal(p, null);
+    await save('sup', 'tasks', { ...task, id: 'p1', memberId: sup }, null, true); w = await save('mem', 'plans', plan(mem, [S('a', 'p1', 480, 600)]), w); await denied(save('mem', 'plans', plan(mem, [S('a', 'p1', 480, 600), S('b', 'p1', 600, 660)]), w));
+    await save('sup', 'tasks', { ...task, id: 'p1', memberId: sup, subs: [{ id: 's1', title: 'Photos', memberId: mem, end: '', done: false }] }, null, true); w = await save('mem', 'plans', plan(mem, [S('a', 'p1', 480, 600), S('b', 'p1', 600, 660, { sub: 's1' })]), w); w = await save('mem', 'plans', plan(mem, []), w);
+    await assert.rejects(save('mem', 'plans', plan(mem, [S('a', 't1', 540, 600)]), w - 1), (e) => e.code === 'PT409'); assert.equal((await as(null, 'select * from public.records').catch(() => [])).length, 0);
   });
   await t.test('không ai ghi thẳng vào bảng', async () => {
     for (const w of ['mem', 'admin']) { await denied(as(w, `update public.records set data = '{}'`)); await denied(as(w, `insert into public.accounts (email, role, member_id) values ('z@x.com','admin','z')`)); await denied(as(w, `delete from public.accounts`)); await denied(as(w, `select private.put_account('z@x.com','Z')`)); await denied(as(w, `select private.write_record('tasks','t1','{}',null,true,false,'x')`)); }
@@ -285,7 +305,7 @@ test('schema: thông báo, việc nhỏ và Library', { skip: !PGlite && 'chưa 
   });
   await t.test('việc lặp lại: member bật trong việc của mình, tới ngày thì ai mở app cũng tạo được, đúng một việc', async () => {
     const day = (n) => new Date(Date.now() + n * 864e5).toISOString().slice(0, 10), now = day(0), rule = (more) => ({ every: 'week', on: [1], len: 1, work: true, day: day(-7), ...more });
-    const next = (who, x, d, start = d, end = start, at = now) => as(who, 'select public.repeat_task($1,$2,$3,$4,$5)', [x, d, start, end, at]), rep = (more) => task('rep', 'mem', { start: day(-7), end: day(-6), tags: ['Audit'], note: 'Check list', status: 'blocked', blocker: 'Wait', progress: 50, subs: [sub('1', { done: true, doneBy: id.mem, doneAt: 'x', end: day(-6) }), sub('2', { memberId: id.mem })], ...more });
+    const next = (who, x, d, start = d, end = start, at = now) => as(who, 'select public.repeat_task($1,$2,$3,$4,$5)', [x, d, start, end, at]), rep = (more) => task('rep', 'mem', { start: day(-7), end: day(-6), tags: ['Audit'], need: 90, note: 'Check list', status: 'blocked', blocker: 'Wait', progress: 50, subs: [sub('1', { done: true, doneBy: id.mem, doneAt: 'x', end: day(-6) }), sub('2', { memberId: id.mem })], ...more });
     await quiet(); await save('mem', 'tasks', rep({ series: 'rep', repeat: rule() }));
     for (const more of [{ series: 'other', repeat: rule() }, { repeat: rule() }, { series: 'rep', repeat: 'week' }, { series: 'rep', repeat: rule({ every: 'year' }) }, { series: 'rep', repeat: rule({ len: 61 }) }, { series: 'rep', repeat: rule({ len: -1 }) }, { series: 'rep', repeat: rule({ day: 'soon' }) }, { series: 'rep', repeat: rule({ x: 'y'.repeat(300) }) }]) await denied(save('mem', 'tasks', { ...rep(more), id: 'rep9' })), await denied(save('mem', 'tasks', rep(more), null, true));
     await denied(edit('mem', 'tasks', 'rep', { series: 'rep9' })); await denied(edit('out', 'tasks', 'rep', { repeat: undefined })); // mã chuỗi không đổi được, việc của người khác không dừng được
@@ -293,7 +313,7 @@ test('schema: thông báo, việc nhỏ và Library', { skip: !PGlite && 'chưa 
     for (const [d, s, e, at] of [[day(1)], [day(-7)], [day(-8)], [day(0), day(1)], [day(0), day(-1)], [day(0), day(0), day(-1)], [day(0), day(0), day(200)], ['x', day(0)], [day(0), day(0), day(0), day(5)]]) await assert.rejects(next('out', 'rep', d, s, e, at), /not valid|Check the date/, `${d} ${s} ${e} ${at}`);
     await denied(next(null, 'rep', now)); const stamp = (await get('tasks', 'rep')).data.updatedAt;
     await next('out', 'rep', now, now, day(1)); const nid = `rep-${now.replaceAll('-', '')}`, n = (await get('tasks', nid)).data, was = (await get('tasks', 'rep')).data;
-    assert.deepEqual([n.id, n.title, n.memberId, n.start, n.end, n.status, n.progress, n.series, n.repeat.day, n.repeat.every, n.tags, n.note, 'asks' in n, 'blocker' in n], [nid, was.title, id.mem, now, day(1), 'todo', 0, 'rep', now, 'week', ['Audit'], 'Check list', false, false]);
+    assert.deepEqual([n.id, n.title, n.memberId, n.start, n.end, n.status, n.progress, n.series, n.repeat.day, n.repeat.every, n.tags, n.need, n.note, 'asks' in n, 'blocker' in n], [nid, was.title, id.mem, now, day(1), 'todo', 0, 'rep', now, 'week', ['Audit'], 90, 'Check list', false, false]);
     assert.deepEqual(n.subs, [{ id: '1', title: 'Sub 1', done: false, end: day(1), memberId: '' }, { id: '2', title: 'Sub 2', done: false, end: '', memberId: id.mem }]);
     assert.deepEqual(['repeat' in was, was.series, was.progress, was.updatedAt], [false, 'rep', 50, stamp]); for (const w of ['mem', 'sup', 'admin']) assert.equal(await kinds(w), '', w); // luật chuyển sang việc mới, không báo ai
     await next('mem', 'rep', now); await next('sup', nid, now).catch(() => {}); assert.equal((await as('admin', `select count(*)::int n from public.records where coll = 'tasks' and data ->> 'series' = 'rep'`))[0].n, 2); // gọi lại không tạo thêm

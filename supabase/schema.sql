@@ -39,9 +39,9 @@ create table if not exists public.records (
   primary key (coll, id)
 );
 create unique index if not exists records_version_idx on public.records (version);
--- library: sơ đồ nhánh tài liệu. notices: thông báo, mỗi dòng của đúng một người nhận (to).
+-- library: sơ đồ nhánh tài liệu. plans: lịch làm việc, mỗi người mỗi ngày một dòng. notices: thông báo, mỗi dòng của đúng một người nhận (to).
 alter table public.records drop constraint if exists records_coll_check;
-alter table public.records add constraint records_coll_check check (coll in ('settings', 'members', 'tasks', 'updates', 'library', 'notices'));
+alter table public.records add constraint records_coll_check check (coll in ('settings', 'members', 'tasks', 'updates', 'library', 'plans', 'notices'));
 
 -- ---------- Ai đang gọi ----------
 -- Phiên đăng nhập phải còn trong auth.sessions: đổi mật khẩu, đăng xuất hoặc khóa tài khoản có hiệu lực ngay.
@@ -94,12 +94,17 @@ language sql stable set search_path = '' as $$ select to_char(now() at time zone
 
 -- Các phần member được tự sửa trong công việc của mình. Ngày và người phụ trách thì phải xin duyệt (asks). Việc nhỏ (subs) kiểm tra riêng ở subs_ok.
 create or replace function private.locked_part(p_task jsonb) returns jsonb
-language sql immutable set search_path = '' as $$ select p_task - array['title', 'priority', 'important', 'tags', 'blocker', 'progress', 'status', 'note', 'links', 'asks', 'subs', 'series', 'repeat', 'updatedAt', 'updatedBy'] $$;
+language sql immutable set search_path = '' as $$ select p_task - array['title', 'priority', 'important', 'tags', 'blocker', 'progress', 'status', 'note', 'links', 'asks', 'subs', 'series', 'repeat', 'need', 'updatedAt', 'updatedBy'] $$;
 -- Thẻ (tag): tối đa 10 thẻ, mỗi thẻ 1 đến 40 ký tự, viết gì cũng được.
 create or replace function private.tags_ok(p_task jsonb) returns boolean
 language sql immutable set search_path = '' as $$
   select case when not p_task ? 'tags' then true when jsonb_typeof(p_task -> 'tags') <> 'array' then false
     else jsonb_array_length(p_task -> 'tags') <= 10 and not exists (select 1 from jsonb_array_elements(p_task -> 'tags') x where jsonb_typeof(x) <> 'string' or length(btrim(x #>> '{}')) not between 1 and 40) end
+$$;
+-- Giờ cần để làm xong: số phút nguyên, tối đa 1000 giờ. Không ghi cũng được.
+create or replace function private.need_ok(p_task jsonb) returns boolean
+language sql immutable set search_path = '' as $$
+  select case when not p_task ? 'need' then true when jsonb_typeof(p_task -> 'need') <> 'number' then false else p_task ->> 'need' ~ '^\d{1,5}$' and (p_task ->> 'need')::numeric <= 60000 end
 $$;
 -- Việc lặp lại: series là mã chung của cả chuỗi, bằng mã của việc đầu tiên và không đổi được nữa. repeat là luật lặp, chỉ nằm ở việc mới nhất.
 create or replace function private.repeat_ok(p_new jsonb, p_old jsonb, p_id text) returns boolean
@@ -155,12 +160,33 @@ begin
   select * into cur from public.records where coll = 'tasks' and id = p_id;
   if p_new ->> 'memberId' is distinct from p_me or length(btrim(coalesce(p_new ->> 'title', ''))) not between 1 and 200
     or coalesce(p_new ->> 'priority', 'normal') not in ('high', 'normal', 'low') or coalesce(p_new ->> 'important', 'low') not in ('high', 'low')
-    or length(coalesce(p_new ->> 'blocker', '')) > 300 or not private.tags_ok(p_new) or not private.repeat_ok(p_new, cur.data, p_id) or not private.subs_ok(p_new, cur.data, p_me) then return false; end if;
+    or length(coalesce(p_new ->> 'blocker', '')) > 300 or not private.tags_ok(p_new) or not private.need_ok(p_new) or not private.repeat_ok(p_new, cur.data, p_id) or not private.subs_ok(p_new, cur.data, p_me) then return false; end if;
   if cur.id is null then
     return private.is_range(p_new) and coalesce(p_new ->> 'status' in ('todo', 'doing', 'blocked', 'done'), false) and not p_new ? 'answer' and private.asks_ok(p_new -> 'asks', null, p_me, private.subs_of(p_new));
   end if;
   return not cur.deleted and private.locked_part(cur.data) = private.locked_part(p_new) and private.asks_ok(p_new -> 'asks', cur.data -> 'asks', p_me, private.subs_of(p_new));
 end $$;
+
+-- Lịch của một người trong một ngày. Mã bản ghi là ngày_người. slots = [{ id, task, sub, from, to }], from và to là số phút tính từ 0:00.
+create or replace function private.slots_of(p_plan jsonb) returns jsonb
+language sql immutable set search_path = '' as $$ select case when jsonb_typeof(p_plan -> 'slots') = 'array' then p_plan -> 'slots' else '[]' end $$;
+create or replace function private.plan_shape(p_plan jsonb, p_id text) returns boolean
+language sql immutable set search_path = '' as $$
+  select coalesce(jsonb_typeof(p_plan -> 'slots') = 'array' and p_plan ->> 'date' ~ '^\d{4}-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])$' and p_id = (p_plan ->> 'date') || '_' || (p_plan ->> 'memberId') and p_plan ->> 'memberId' <> '', false)
+    and jsonb_array_length(private.slots_of(p_plan)) <= 60 and (select count(*) = count(distinct s ->> 'id') from jsonb_array_elements(private.slots_of(p_plan)) s)
+    and not exists (select 1 from jsonb_array_elements(private.slots_of(p_plan)) s where not coalesce(
+      s ->> 'id' ~ '^[A-Za-z0-9_-]{1,60}$' and s ->> 'task' ~ '^[A-Za-z0-9_-]{1,120}$' and coalesce(s ->> 'sub', '') ~ '^[A-Za-z0-9_-]{0,60}$'
+      and case when jsonb_typeof(s -> 'from') = 'number' and jsonb_typeof(s -> 'to') = 'number' and s ->> 'from' ~ '^\d{1,4}$' and s ->> 'to' ~ '^\d{1,4}$' then (s ->> 'from')::int < (s ->> 'to')::int and (s ->> 'to')::int <= 1440 else false end, false))
+$$;
+-- Member chỉ xếp lịch của mình, với việc của mình hoặc việc có việc nhỏ giao cho mình. Khối đã có sẵn thì giữ và dời được, kể cả khi việc đó đã giao cho người khác.
+create or replace function private.member_plan_ok(p_new jsonb, p_old jsonb, p_me text) returns boolean
+language sql stable security definer set search_path = '' as $$
+  select coalesce(p_new ->> 'memberId' = p_me, false) and not exists (
+    select 1 from jsonb_array_elements(private.slots_of(p_new)) s
+    where not exists (select 1 from jsonb_array_elements(private.slots_of(p_old)) o where o ->> 'id' = s ->> 'id' and o ->> 'task' = s ->> 'task' and o ->> 'sub' is not distinct from s ->> 'sub')
+      and not exists (select 1 from public.records t where t.coll = 'tasks' and t.id = s ->> 'task' and not t.deleted
+        and (t.data ->> 'memberId' = p_me or exists (select 1 from jsonb_array_elements(private.subs_of(t.data)) x where x ->> 'memberId' = p_me))))
+$$;
 
 -- Ai cũng tự đổi được tên (name) và bộ phận (role) của chính mình, không cần duyệt. Phần còn lại của bản ghi phải giữ nguyên.
 -- Quyền trong app không nằm ở đây mà ở bảng accounts, nên đổi mục này không đổi được quyền.
@@ -372,6 +398,7 @@ begin
     ok := case p_coll
       when 'tasks' then private.member_task_ok(p_data, p_id, me.member_id)
       when 'library' then private.member_lib_ok(p_data, p_id, me.member_id)
+      when 'plans' then private.member_plan_ok(p_data, old, me.member_id)
       when 'members' then coalesce(p_id = me.member_id, false) and private.own_profile_ok(p_data, old)
       -- Báo cáo ngày của mình, cho công việc của mình.
       when 'updates' then coalesce(p_data ->> 'memberId' = me.member_id, false)
@@ -380,6 +407,7 @@ begin
       else false end;
     if not ok then raise exception 'Your access level does not allow this change.' using errcode = '42501'; end if;
   end if;
+  if p_coll = 'plans' and not private.plan_shape(p_data, p_id) then raise exception 'The times of this day are not valid.' using errcode = '22023'; end if;
   if p_coll = 'library' then
     if me.role <> 'member' and p_data -> 'ask' is distinct from old -> 'ask' then raise exception 'Approve or decline this request first.' using errcode = '22023'; end if;
     if not private.lib_shape(p_data) then raise exception 'Enter a name of up to 200 characters. Links must start with https:// or http://' using errcode = '22023'; end if;
@@ -661,7 +689,7 @@ end $$;
 -- Người chưa được duyệt hoặc bị khóa chỉ biết trạng thái của mình, không nhận thêm gì.
 create or replace function public.my_account() returns jsonb
 language sql stable security definer set search_path = '' as $$
-  select case when a.active then jsonb_build_object('email', a.email, 'role', a.role, 'memberId', a.member_id, 'schema', 6)
+  select case when a.active then jsonb_build_object('email', a.email, 'role', a.role, 'memberId', a.member_id, 'schema', 7)
       || case when a.role = 'admin' then jsonb_build_object('autoApprove', (select o.auto_approve from private.options o)) else '{}' end
     else jsonb_build_object('blocked', case when a.pending then 'pending' else 'off' end) end
   from private.my_row() a where a.email is not null

@@ -4,6 +4,7 @@ import { holidays, holidayOn } from './holidays.js';
 import { icon } from './icons.js';
 import { MOST, addTags, splitTags, tagKey, tagTone } from './tags.js';
 import { newRule, setRepeat, turns, sayDay, LONGEST } from './repeat.js';
+import { spell } from './plan.js';
 
 /* ---------- Khung nổi: mỗi lúc chỉ mở một khung, bấm ra ngoài hoặc Esc thì đóng ---------- */
 let opened = null;
@@ -12,13 +13,15 @@ export function leaveFloat() { const f = opened; f?.close(); f?.back?.(); } // �
 export const floating = (panel) => opened?.panel === panel;
 export const replace = () => opened?.place(); // khung vừa đổi cỡ thì đặt lại chỗ
 // anchor là một nút, hoặc một hàm tìm nút: màn hình phía sau vẽ lại thì nút cũ không còn, phải tìm lại theo mã.
-export function float(anchor, panel, { back, onClose } = {}) {
+// aside: ưu tiên mở bên cạnh nút, để không che phần phía dưới.
+export function float(anchor, panel, { back, onClose, aside } = {}) {
   closeFloat();
   const stop = new AbortController(), on = { signal: stop.signal, capture: true }, spot = () => (typeof anchor === 'function' ? anchor() : anchor); let last;
   const place = () => {
     const now = spot()?.getBoundingClientRect(), a = now?.width || !last ? now ?? new DOMRect(8, 8) : last, h = panel.offsetHeight, below = innerHeight - a.bottom; last = a;
-    panel.style.left = `${clamp(a.left, 8, Math.max(8, innerWidth - panel.offsetWidth - 8))}px`;
-    panel.style.top = `${clamp(below > h + 14 || below > a.top ? a.bottom + 6 : a.top - h - 6, 8, Math.max(8, innerHeight - h - 8))}px`;
+    const w = panel.offsetWidth, x = !aside ? 0 : a.left - w - 10 >= 8 ? a.left - w - 10 : a.right + w + 10 <= innerWidth - 8 ? a.right + 10 : 0;
+    panel.style.left = `${x || clamp(a.left, 8, Math.max(8, innerWidth - w - 8))}px`;
+    panel.style.top = x ? `${clamp(a.top, 8, Math.max(8, innerHeight - h - 8))}px` : `${clamp(below > h + 14 || below > a.top ? a.bottom + 6 : a.top - h - 6, 8, Math.max(8, innerHeight - h - 8))}px`;
   };
   panel.hidden = false; place();
   addEventListener('resize', place, on); addEventListener('scroll', (e) => { if (!panel.contains(e.target)) place(); }, on);
@@ -165,6 +168,16 @@ export function repeatBox(box, form, field) {
   });
   form.addEventListener('change', (e) => { if (['start', 'end'].includes(e.target.name) && rule) { if (!own) rule = { ...newRule(rule.every, date('start'), date('end')), work: rule.work }; show(); } });
   show();
+}
+
+/* ---------- Thời gian cần để làm xong: bấm một mức có sẵn, bấm lần nữa thì bỏ. Mức khác thì chọn trong danh sách ---------- */
+const NEED = [30, 60, 120, 240, 480], MORE = [15, 45, 90, 180, 300, 360, 600, 720, 900, 1200, 1500, 1800, 2400, 3000, 3600, 4800, 6000, 7200, 9600, 12000];
+export function needBox(box) {
+  const out = box.querySelector('[name=need]'), row = box.querySelector('.lens');
+  const draw = () => { const v = Number(out.value), rest = [...new Set([...MORE, ...(v && !NEED.includes(v) ? [v] : [])])].sort((a, b) => a - b); row.innerHTML = `${NEED.map((n) => `<button type="button" data-len="${n}" aria-pressed="${n === v}">${spell(n)}</button>`).join('')}<select id="f-need" aria-label="Another length" class="${rest.includes(v) ? 'on' : ''}"><option value="">Other</option>${rest.map((n) => `<option value="${n}"${n === v ? ' selected' : ''}>${spell(n)}</option>`).join('')}</select>`; };
+  const set = (v) => { out.value = v || ''; out.dispatchEvent(new Event('change', { bubbles: true })); draw(); };
+  row.addEventListener('click', (e) => { const b = e.target.closest('button'); if (!b) return; const n = Number(b.dataset.len); set(n === Number(out.value) ? 0 : n); row.querySelector(`[data-len="${n}"]`).focus(); });
+  row.addEventListener('change', (e) => { e.stopPropagation(); set(Number(e.target.value)); row.querySelector('select').focus(); }); draw();
 }
 
 /* ---------- Link: mỗi link một ô riêng, dán xong thì rút gọn thành loại file ---------- */

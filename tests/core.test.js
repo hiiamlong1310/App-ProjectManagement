@@ -4,7 +4,7 @@ import { parseShareLink, encodeShareUrl } from '../js/link.js';
 import { applyProgress, applyStatus, askFor, settle, levelOf, PRIORITIES, IMPORTANCE, subCount, fromSubs, tickSub, clash, takeSubs, answerAsk, answerDoc, nextTask, mergeTags } from '../js/model.js';
 import { GraphAdapter } from '../js/adapters/graph.js';
 import { explain, checkConfig } from '../js/auth.js';
-import { access, canUpdate, canTick, isManager, canCreate, hasExtras, hasNew, canRename, hasRepeat, oldDatabase } from '../js/access.js';
+import { access, canUpdate, canTick, isManager, canCreate, hasExtras, hasNew, canRename, hasRepeat, hasPlans, canPlan, oldDatabase } from '../js/access.js';
 import { splitLinks, safeLink, fileKind, plain, weekNo, isWeekend, dates, addDays, bare, callName } from '../js/util.js';
 import { vietnam, holidays, holidayOn, missingYear, saveHolidays } from '../js/holidays.js';
 import { store } from '../js/store.js';
@@ -14,6 +14,8 @@ import { sampleData } from '../js/sample.js';
 import { splitTags, addTags, tagUse, tagStats, hasTag, spellings, alike } from '../js/tags.js';
 import { turns, dueTurn, setRepeat, chains, newRule, repeats, sayRule } from '../js/repeat.js';
 import { collect, query, parts, clip, wordsOf, MARKS } from '../js/search.js';
+import { slotsOf, place, stretch, lanes, freeAt, daySum, spell, hrs, clock, hoursOf, snap, moment, momentOf, planId, blocks, byTask, timeOf, finishOf, workload, planned } from '../js/plan.js';
+import { workHours, shiftOn, usualShift, saveHours } from '../js/hours.js';
 
 const L = 'https://contoso-my.sharepoint.com/:f:/p/an/IgAbc';
 test('link: nhận thư mục, bỏ email, tách link dán lặp', () => {
@@ -140,8 +142,8 @@ test('tìm nhanh: việc lặp lại chỉ giữ lần đã xong gần nhất', 
   assert.deepEqual(query(items, { text: 'check', day: '2026-01-09' }).rows.map((x) => x.id), ['c', 'b']);
 });
 test('cơ sở dữ liệu bản cũ: member chưa tạo được việc, admin được nhắc', () => {
-  Object.assign(access, { role: 'member', memberId: 'm1', email: 'a@b.c' }); assert.equal(canCreate(), false); access.schema = 2; assert.deepEqual([canCreate(), hasExtras()], [true, false]); access.schema = 3; assert.deepEqual([hasExtras(), hasNew()], [true, false]); access.schema = 4; assert.deepEqual([hasNew(), canRename()], [true, false]); access.schema = 5; assert.deepEqual([canRename(), hasRepeat()], [true, false]); access.schema = 6; assert.equal(hasRepeat(), true);
-  access.role = 'admin'; assert.equal(oldDatabase(), false); access.schema = 5; assert.deepEqual([oldDatabase(), hasRepeat()], [true, false]); access.schema = 4; assert.deepEqual([oldDatabase(), canRename()], [true, true]); access.schema = 3; assert.equal(oldDatabase(), true); delete access.schema; assert.equal(oldDatabase(), true); assert.equal(canCreate(), true); Object.assign(access, { memberId: '', email: '' }); assert.deepEqual([oldDatabase(), hasNew(), hasRepeat()], [false, true, true]);
+  Object.assign(access, { role: 'member', memberId: 'm1', email: 'a@b.c' }); assert.equal(canCreate(), false); access.schema = 2; assert.deepEqual([canCreate(), hasExtras()], [true, false]); access.schema = 3; assert.deepEqual([hasExtras(), hasNew()], [true, false]); access.schema = 4; assert.deepEqual([hasNew(), canRename()], [true, false]); access.schema = 5; assert.deepEqual([canRename(), hasRepeat()], [true, false]); access.schema = 6; assert.deepEqual([hasRepeat(), hasPlans(), canPlan('m1')], [true, false, false]); access.schema = 7; assert.deepEqual([hasPlans(), canPlan('m1'), canPlan('m2'), canPlan('')], [true, true, false, false]);
+  access.role = 'admin'; assert.deepEqual([oldDatabase(), canPlan('m2'), canPlan('')], [false, true, false]); access.schema = 6; assert.equal(oldDatabase(), true); access.schema = 5; assert.deepEqual([oldDatabase(), hasRepeat()], [true, false]); access.schema = 4; assert.deepEqual([oldDatabase(), canRename()], [true, true]); access.schema = 3; assert.equal(oldDatabase(), true); delete access.schema; assert.equal(oldDatabase(), true); assert.equal(canCreate(), true); Object.assign(access, { memberId: '', email: '' }); assert.deepEqual([oldDatabase(), hasNew(), hasRepeat(), canPlan('m2')], [false, true, true, true]);
 });
 test('tuần bắt đầu từ thứ Hai, số tuần theo ISO 8601', () => {
   const cases = { '2026-01-01': 1, '2026-12-27': 52, '2026-12-28': 53, '2027-01-03': 53, '2027-01-04': 1, '2027-12-31': 52, '2028-01-02': 52, '2028-01-03': 1, '2024-12-30': 1 };
@@ -281,6 +283,64 @@ test('tìm nhanh: tô đúng chữ khớp, cắt đoạn văn dài quanh chữ �
   assert.deepEqual(on('Đo độ dày'.normalize('NFD'), 'do day'), ['Đo', 'dày'], 'mỗi từ chỉ tô chỗ khớp đầu tiên'); assert.deepEqual(on('Lắp máy', 'may'), ['máy']); assert.deepEqual(on('장비 점검', '점검'), ['점검']); assert.deepEqual(on('<b>Bold</b>', 'bold'), ['Bold']);
   assert.equal(parts('Lắp <máy>', ['may']).map(([t]) => t).join(''), 'Lắp <máy>');
   const cut = clip(`${'word '.repeat(60)}target ${'tail '.repeat(60)}`, ['target']); assert.ok(cut.length < 125 && cut.includes('target') && cut.startsWith('…') && cut.endsWith('…'));
+});
+/* Lịch trong ngày và thời gian của công việc */
+const at = (h, m = 0) => h * 60 + m, slot = (id, task, from, to, more) => ({ id, task, from, to, ...more }), day = (date, memberId, ...slots) => ({ id: planId(date, memberId), date, memberId, slots });
+const WED = '2026-12-30', THU = '2026-12-31', FRI = '2027-01-01', TEN = moment(THU, at(10)); // bây giờ là 10:00 thứ Năm
+const todo = (id, memberId, more) => ({ id, title: id, memberId, start: WED, end: FRI, status: 'doing', progress: 0, ...more });
+const sums = (x) => [x.total, x.done, x.ahead, x.rest].map((n) => n / 60);
+test('lịch ngày: đọc giờ, thời lượng và bước 15 phút', () => {
+  assert.deepEqual([clock(0), clock(at(8, 5)), clock(1440), hoursOf(at(9), at(10, 30))], ['00:00', '08:05', '24:00', '09:00 – 10:30']); assert.deepEqual([spell(45), spell(60), spell(90), spell(0), hrs(90), hrs(100), hrs(600)], ['45 min', '1 h', '1 h 30 min', '0 min', '1.5', '1.7', '10']);
+  assert.deepEqual([snap(7), snap(8), snap(at(9, 52))], [0, 15, at(9, 45)]);
+  // dời cả khối: giữ độ dài, không ra ngoài ngày. Kéo mép: còn ít nhất 15 phút
+  assert.deepEqual(place(at(9, 10), 60), { from: at(9, 15), to: at(10, 15) }); assert.deepEqual(place(-40, 60), { from: 0, to: 60 }); assert.deepEqual(place(1430, 120), { from: 1320, to: 1440 }); assert.deepEqual(place(1435, 5), { from: 1425, to: 1440 });
+  const b = { from: at(9), to: at(10) }; assert.deepEqual(stretch(b, 'to', at(11, 5)), { from: at(9), to: at(11) }); assert.deepEqual(stretch(b, 'to', at(8)), { from: at(9), to: at(9, 15) }); assert.deepEqual(stretch(b, 'from', at(12)), { from: at(9, 45), to: at(10) }); assert.deepEqual(stretch(b, 'from', -20), { from: 0, to: at(10) }); assert.deepEqual(stretch(b, 'to', 2000), { from: at(9), to: 1440 });
+  assert.deepEqual(slotsOf({ slots: [slot('a', 't', 0, 15), slot('b', 't', 60, 60), slot('c', 't', -15, 60), slot('d', 't', 1400, 1455), slot('e', 't', 1.5, 60), null, 'x', { id: 'f', from: 0, to: 9 }] }).map((s) => s.id), ['a']); assert.deepEqual([slotsOf(undefined), slotsOf({ slots: 'x' })], [[], []]);
+});
+test('lịch ngày: khối chồng giờ đứng cạnh nhau, khối nối tiếp thì không', () => {
+  const show = (list, least) => lanes(list, least).map((s) => `${s.id}${s.lane}/${s.of}`).join(' ');
+  assert.equal(show([slot('b', 't', 60, 120), slot('a', 't', 0, 60)]), 'a0/1 b0/1'); assert.equal(show([slot('a', 't', 0, 90), slot('b', 't', 60, 120), slot('c', 't', 120, 180)]), 'a0/2 b1/2 c0/1');
+  assert.equal(show([slot('a', 't', 0, 180), slot('b', 't', 30, 60), slot('c', 't', 60, 90), slot('d', 't', 70, 100)]), 'a0/3 b1/3 c1/3 d2/3'); assert.equal(show([slot('a', 't', 0, 15), slot('b', 't', 15, 60)], 20), 'a0/2 b1/2'); assert.deepEqual(lanes([]), []);
+});
+test('lịch ngày: gợi ý chỗ trống đầu tiên', () => {
+  const list = [slot('b', 't', at(10), at(12)), slot('a', 't', at(8), at(9))]; assert.deepEqual([freeAt([], 60, at(8)), freeAt(list, 60, at(8)), freeAt(list, 90, at(8)), freeAt(list, 30, at(9, 7)), freeAt(list, 60, at(13, 1))], [at(8), at(9), at(12), at(9, 15), at(13, 15)]);
+  assert.equal(freeAt([slot('a', 't', at(9), at(23, 30))], 60, at(9)), at(23), 'hết ngày thì lùi lại cho vừa');
+});
+test('giờ làm việc: thứ Hai tới thứ Năm 8–18, thứ Sáu tới 17, ngày nghỉ là tăng ca', async () => {
+  const off = [{ start: FRI, end: FRI, name: 'New Year' }]; assert.deepEqual(['2026-12-28', THU, '2027-01-08', '2027-01-09', '2027-01-10', FRI].map((d) => shiftOn(d, off)), [[480, 1080], [480, 1080], [480, 1020], null, null, null]);
+  assert.deepEqual(daySum([slot('a', 't', at(7), at(9)), slot('b', 't', at(17), at(19, 30))], [480, 1080]), { on: 120, over: 150, all: 270 }); assert.deepEqual(daySum([slot('a', 't', at(9), at(11))], null), { on: 0, over: 120, all: 120 });
+  assert.deepEqual(daySum([slot('a', 't', at(9), at(12)), slot('b', 't', at(10), at(11)), slot('c', 't', at(11), at(13))], [480, 1080]), { on: 240, over: 0, all: 240 }, 'khoảng chồng nhau chỉ tính một lần'); assert.deepEqual(daySum([], [480, 1080]), { on: 0, over: 0, all: 0 });
+  const saved = []; await store.use({ kind: 'x', list: async () => ({ records: [], problems: [] }), put: async (c, id, data) => { saved.push([c, id, data.days]); return 1; } }); assert.deepEqual(usualShift(), [480, 1080]);
+  await saveHours([null, [540, 1020], [540, 1020], [540, 1020], [540, 1020], 'x', [5, 1]]); assert.equal(saved[0][1], 'hours'); assert.deepEqual(workHours(), [null, [540, 1020], [540, 1020], [540, 1020], [540, 1020], null, null]); assert.deepEqual(usualShift(), [540, 1020]);
+  await store.use({ kind: 'x', list: async () => ({ records: [], problems: [] }) });
+});
+test('thời gian của việc: lấy từ giờ cần, lịch và tiến độ', () => {
+  const plans = [day(WED, 'an', slot('1', 'a', at(9), at(11))), day(THU, 'an', slot('2', 'a', at(9), at(11)), slot('3', 'b', at(14), at(15)), slot('9', 'gone', at(8), at(9)))];
+  const of = (t) => timeOf(t, byTask(blocks(plans, [t], TEN)).get(t.id));
+  assert.deepEqual(sums(of(todo('a', 'an'))), [4, 3, 1, 0], '2 giờ hôm qua, 1 giờ đã qua và 1 giờ còn lại hôm nay'); assert.deepEqual(sums(of(todo('a', 'an', { need: at(10) }))), [10, 3, 1, 6]);
+  assert.deepEqual(sums(of(todo('a', 'an', { need: at(10), progress: 80 }))), [10, 8, 1, 1], 'tiến độ 80% thì đã làm ít nhất 8 trong 10 giờ'); assert.deepEqual(sums(of(todo('a', 'an', { need: 60 }))), [4, 3, 1, 0], 'lịch dài hơn giờ cần thì theo lịch');
+  assert.deepEqual(sums(of(todo('b', 'an', { need: at(3) }))), [3, 0, 1, 2]); assert.deepEqual(sums(timeOf(todo('c', 'an', { need: 'x' }))), [0, 0, 0, 0]); assert.deepEqual(sums(timeOf(todo('c', 'an', { need: 120, progress: 50 }))), [2, 1, 0, 1]);
+});
+test('thời gian của việc đã xong: chỉ tính giờ trước lúc xong', () => {
+  const local = (d, min) => new Date(`${d}T${clock(min)}:00`).toISOString(), plans = [day(WED, 'an', slot('1', 'a', at(9), at(12)), slot('2', 'a', at(14), at(16)))], t = (more) => ({ ...todo('a', 'an'), status: 'done', progress: 100, ...more });
+  const x = (more) => { const y = t(more); return sums(timeOf(y, blocks(plans, [y], TEN))); };
+  assert.deepEqual(x({ updatedAt: local(WED, at(11)) }), [2, 2, 0, 0]); assert.deepEqual(x({ updatedAt: local(THU, at(9)), need: 60 }), [5, 5, 0, 0]); assert.deepEqual(x({ updatedAt: local(WED, at(8)), need: at(3) }), [3, 3, 0, 0], 'không có giờ nào trong lịch thì lấy giờ cần');
+  const later = t({ updatedAt: local(WED, at(17)) }); assert.deepEqual(sums(timeOf(later, blocks([...plans, day(FRI, 'an', slot('3', 'a', at(9), at(12)))], [later], moment('2027-01-04')))), [5, 5, 0, 0], 'giờ xếp sau lúc xong không tính');
+});
+test('lịch: việc đã giao cho người khác chỉ giữ khối đã bắt đầu, việc nhỏ tính cho người giữ', () => {
+  const a = todo('a', 'binh', { need: at(6), subs: [{ id: 's', title: 'S', memberId: 'an', done: false }, { id: 'd', title: 'D', memberId: 'an', done: true, doneAt: new Date(`${THU}T09:00:00`).toISOString() }] }), b = todo('b', 'an');
+  const plans = [day(THU, 'an', slot('1', 'a', at(8), at(9)), slot('2', 'a', at(13), at(14)), slot('3', 'a', at(15), at(17), { sub: 's' }), slot('4', 'a', at(8), at(10), { sub: 'd' }), slot('5', 'a', at(18), at(19), { sub: 'd' })), day(THU, 'binh', slot('6', 'a', at(11), at(12)))];
+  const list = blocks(plans, [a, b], TEN); assert.deepEqual(list.map((x) => [x.id, x.past, x.ahead]), [['1', 60, 0], ['4', 60, 0], ['6', 0, 60], ['3', 0, 120], ['5', 0, 0]]);
+  assert.deepEqual(sums(timeOf(a, list)), [6, 2, 3, 1]); const w = workload([a, b], list); assert.deepEqual(w.get('binh'), { ahead: 60, rest: 60, left: 120, blank: 0 }); assert.deepEqual(w.get('an'), { ahead: 120, rest: 0, left: 120, blank: 1 }, 'giờ của việc nhỏ, và việc b chưa ghi giờ nào');
+});
+test('lịch: lúc dự kiến xong', () => {
+  const t = todo('a', 'an'), plans = [day(THU, 'an', slot('1', 'a', at(8), at(9)), slot('2', 'a', at(13), at(14, 30)))], of = (x, p = plans) => finishOf(x, blocks(p, [x], TEN), TEN);
+  assert.deepEqual(of(t), { id: '2', day: THU, at: at(14, 30), passed: false }); assert.equal(of({ ...t, need: at(5) }), null, 'lịch chưa đủ giờ cần'); assert.equal(of({ ...t, status: 'done' }), null); assert.equal(of(t, []), null);
+  assert.deepEqual(of(t, [day(WED, 'an', slot('1', 'a', at(8), at(9)))]), { id: '1', day: WED, at: at(9), passed: true });
+});
+test('lịch tuần: giờ thường và tăng ca của từng người', () => {
+  const t = todo('a', 'an'), list = blocks([day(WED, 'an', slot('1', 'a', at(8), at(12))), day(THU, 'an', slot('2', 'a', at(16), at(20))), day(THU, 'binh', slot('3', 'a', at(8), at(9)))], [t], TEN);
+  const r = planned([WED, THU, FRI], [{ id: 'an' }, { id: 'binh' }], list, (d) => (d === FRI ? null : [480, 1080])); assert.deepEqual(r.map((x) => [x.m.id, x.on / 60, x.over / 60, x.cells.map((c) => c.all / 60)]), [['an', 6, 2, [4, 4, 0]], ['binh', 1, 0, [0, 1, 0]]]);
 });
 test('dữ liệu mẫu: % khớp với việc nhỏ, thông báo và nhánh đều có thật', () => {
   const s = sampleData(), ids = new Set([...s.tasks, ...s.library].map((x) => x.id));

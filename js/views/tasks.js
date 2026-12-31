@@ -1,19 +1,22 @@
-import { esc, today, addDays, diffDays, dm, dmy, dates, monthYear, weekday, weekNo, isWeekend, parse, iso, monday, newId, num, clamp, splitLinks } from '../util.js';
+import { esc, today, addDays, diffDays, dm, dmy, dates, monthYear, weekday, weekNo, isWeekend, parse, monday, newId, num, clamp, plain, splitLinks } from '../util.js';
 import { store } from '../store.js';
 import { holidays, holidayOn } from '../holidays.js';
 import { STATUSES, PRIORITIES, IMPORTANCE, levelOf, nameOf, isLate, applyProgress, applyStatus, askFor, settle, subsOf, subCount, fromSubs, markSubs, takeSubs, clash } from '../model.js';
-import { form, people, options, quick, toast, unsaved, tagFor, pill, meter, figure, avatar, faceOf, plus, subNote, linkList, linkProblem, seek, called, tagPill, tagRow } from '../ui.js';
-import { access, isManager, canUpdate, hasRequests, hasExtras, hasNew, hasTags, hasRepeat, oldDatabase } from '../access.js';
+import { form, people, options, quick, toast, unsaved, closeDialog, tagFor, pill, meter, avatar, faceOf, plus, linkList, linkProblem, seek, called, tagPill, tagRow } from '../ui.js';
+import { access, isManager, canUpdate, hasRequests, hasExtras, hasNew, hasTags, hasRepeat, hasPlans, oldDatabase } from '../access.js';
 import { icon } from '../icons.js';
 import { docsLike } from '../tree.js';
 import { tagsOf, hasTag, tagUse, tagKey, tagTone } from '../tags.js';
 import { EVERY, repeats, turns, chains, setRepeat, sayRule, sayDay } from '../repeat.js';
-import { pickDay, spoken } from '../pickers.js';
+import { pickDay, spoken, marked } from '../pickers.js';
+import { needOf, spell } from '../plan.js';
 import { dragCards } from './drag.js';
 import { subBar, subList, subTick, subsField, askSubs, tick, unfolded } from './subs.js';
 
 const who = (id) => store.get('members', id)?.name ?? 'Unassigned';
-export const ui = { tab: 'today', member: '', everyone: false, tag: '', tags: false, zoom: 'day', day: today(), start: null };
+export const ui = { tab: 'today', member: '', everyone: false, tag: '', tags: false, times: false, zoom: 'day', day: today(), start: null };
+// Phần lịch theo giờ nằm ở schedule.js và app.js, tự gắn vào đây để hai file không gọi vòng lẫn nhau. field: giờ đã xếp trong form công việc; open: sang tab Today | Schedule.
+export const planner = { field: () => '', open: () => {} };
 // Mở app thì mọi tab chọn sẵn chính mình thay vì Everyone. Tắt được bằng nút gạt trong Settings, nhớ trên từng máy.
 let mine = (() => { try { return localStorage.getItem('pm-mine') !== '0'; } catch { return true; } })();
 export const mineFirst = () => mine;
@@ -35,7 +38,7 @@ export const ofPerson = () => store.all('tasks').filter((t) => !ui.member || t.m
 export const tagNow = () => (ui.tag && store.all('tasks').some((t) => hasTag(t, ui.tag)) ? ui.tag : '');
 export const chosen = () => { const g = tagNow(); return ofPerson().filter((t) => !g || hasTag(t, g)); };
 // Người đang chọn không có việc nào ở màn hình này: nói rõ và cho mở cả nhóm ngay tại đó, để không tưởng là app trống.
-const showAll = () => `<button id="all" data-act="who" data-id="">${icon('users')}Show everyone</button>`;
+export const showAll = () => `<button id="all" data-act="who" data-id="">${icon('users')}Show everyone</button>`;
 export const alone = (list, what = 'tasks') => {
   const m = store.get('members', ui.member), g = tagNow(); if ((!m && !g) || list.length || !store.all('tasks').length) return '';
   return `<p class="alone"><span>${!m ? 'There are' : m.id === store.me ? 'You have' : `${esc(called(m))} has`} no ${what} ${g ? `with the tag ${tagPill(g)}` : 'yet.'}</span>${m ? showAll() : ''}${g ? `<button id="untag" data-act="by-tag" data-n="${esc(g)}">${icon('close')}Clear the tag</button>` : ''}</p>`;
@@ -60,13 +63,40 @@ function assignees(keep, blank) {
 }
 
 /* ---------- Các lựa chọn của từng màn hình. Màn hình lớn: app.js chuyển khối .options sang thanh bên trái ---------- */
-export const head = (title, ...groups) => `<div class="bar"><h2>${title}</h2>${seek()}<label class="sw sum"><input type="checkbox" role="switch" id="brief" data-change="brief"${isBrief() ? ' checked' : ''}><i aria-hidden="true"></i><span>Summary</span></label></div><div class="options" role="group" aria-label="Options">${groups.join('')}</div>`;
+// title: tên màn hình, hoặc [tên, html thêm vào hàng tiêu đề, có nút Summary hay không].
+export const head = (title, ...groups) => {
+  const [name, more = '', sum = true] = [title].flat();
+  return `<div class="bar"><h2>${name}</h2>${more}${seek()}${sum ? `<label class="sw sum"><input type="checkbox" role="switch" id="brief" data-change="brief"${isBrief() ? ' checked' : ''}><i aria-hidden="true"></i><span>Summary</span></label>` : ''}</div><div class="options" role="group" aria-label="Options">${groups.join('')}</div>`;
+};
 export const group = (name, title, body, side = '') => `<section class="opt o-${name}"><h3>${title}${side}</h3>${body}</section>`;
 const nowButton = (away) => `<button id="opt-now" class="tonow${away ? ' away' : ''}" data-act="now">${icon('today')}Today</button>`;
-export function peopleGroup(limit = 9) {
-  const [top, rest] = team(limit, ui.member), one = (id, html, name = '') => `<button id="opt-m-${esc(id || 'all')}"${name ? ` title="${esc(name)}" aria-label="${esc(name)}"` : ''} data-act="who" data-id="${esc(id)}" aria-pressed="${ui.member === id}">${html}</button>`;
-  return group('people', 'People', `<div class="faces">${one('', `<span class="av sm t-slate" aria-hidden="true">${icon('users')}</span><span>Everyone</span>`)}${[...top, ...(ui.everyone ? rest : [])].map((m) => one(m.id, `${avatar(m, true)}<span>${esc(nick(m))}</span>`, m.id === store.me ? `${m.name}, you` : nick(m) === m.name ? '' : m.name)).join('')}${rest.length ? `<button id="opt-more" class="more" data-act="everyone">${ui.everyone ? 'Show fewer' : `+${rest.length} more`}</button>` : ''}</div>`);
+// Những người có tên khớp chữ đang gõ: không cần dấu, gõ từ nào trong tên cũng được. Tên mở đầu bằng chữ đó đứng trước.
+function named(text) {
+  const q = plain(text), words = q.split(/\s+/), rank = (m) => { const n = plain(m.name), of = n.split(/[\s()（）]+/); return n.startsWith(q) ? 0 : words.every((w) => of.some((x) => x.startsWith(w))) ? 1 : n.includes(q) ? 2 : 3; };
+  return store.all('members').map((m) => [rank(m), m]).filter(([r]) => r < 3).sort((a, b) => a[0] - b[0] || a[1].name.localeCompare(b[1].name, 'vi')).map(([, m]) => m);
 }
+// Các nút chọn người. Đang gõ tên (text) thì chỉ hiện người khớp, kể cả người nằm sau nút More, và viết đủ tên.
+function faces(limit, text) {
+  const one = (id, html, name = '') => `<button id="opt-m-${esc(id || 'all')}"${name ? ` title="${esc(name)}" aria-label="${esc(name)}"` : ''} data-act="who" data-id="${esc(id)}" aria-pressed="${ui.member === id}">${html}</button>`, full = (m) => (m.id === store.me ? `${m.name}, you` : m.name);
+  if (text) { const q = plain(text); return named(text).map((m) => one(m.id, `${avatar(m, true)}<span>${marked(plain(called(m)).includes(q) ? called(m) : m.name, q)}</span>`, full(m))).join('') || `<p class="muted">No name matches “${esc(text)}”.</p>`; }
+  const [top, rest] = team(limit, ui.member);
+  return `${one('', `<span class="av sm t-slate" aria-hidden="true">${icon('users')}</span><span>Everyone</span>`)}${[...top, ...(ui.everyone ? rest : [])].map((m) => one(m.id, `${avatar(m, true)}<span>${esc(nick(m))}</span>`, full(m) === nick(m) ? '' : full(m))).join('')}${rest.length ? `<button id="opt-more" class="more" data-act="everyone">${ui.everyone ? 'Show fewer' : `+${rest.length} more`}</button>` : ''}`;
+}
+export const peopleGroup = (limit = 9) => group('people', 'People', `<div class="faces" id="faces" data-limit="${limit}">${faces(limit)}</div><p class="sr" role="status"></p>`, store.all('members').length > 1 ? `<label class="byname">${icon('search')}<input type="search" id="opt-name" placeholder="Find a name" aria-label="Find a person by name" aria-controls="faces" autocomplete="off" spellcheck="false" enterkeyhint="done"></label>` : '');
+// Gõ tới đâu lọc tới đó. Giữ nguyên khung đang có để phần bên dưới không nhảy.
+function sift(input) {
+  const box = document.getElementById('faces'), text = input.value.trim(), s = box.style; if (!text) s.minWidth = s.minHeight = ''; else if (!s.minHeight) { s.minWidth = `${box.offsetWidth}px`; s.minHeight = `${box.offsetHeight}px`; }
+  box.classList.toggle('hits', !!text); box.innerHTML = faces(Number(box.dataset.limit), text); box.scrollLeft = 0;
+  const n = box.querySelectorAll('button').length; box.nextElementSibling.textContent = !text ? '' : n ? `${n} ${n === 1 ? 'person' : 'people'} found` : 'No one found';
+}
+// Màn hình vừa vẽ lại thì app.js trả chữ đang gõ về và báo input không nổi bọt, nên phải nghe ở pha bắt.
+document.addEventListener('input', (e) => { if (e.target.id === 'opt-name') sift(e.target); }, true);
+// Enter chọn người đầu tiên, mũi tên lên xuống đi trong danh sách, Esc xóa chữ.
+document.addEventListener('keydown', (e) => {
+  const input = document.getElementById('opt-name'), inside = input && e.target === input, row = e.target.closest?.('.hits>button'), first = document.querySelector('.hits>button'); if ((!inside && !row) || e.isComposing) return;
+  const go = { ArrowDown: inside ? first : row?.nextElementSibling, ArrowUp: row && (row.previousElementSibling ?? input) }[e.key];
+  if (go) { e.preventDefault(); go.focus(); } else if (e.key === 'Enter' && inside) { e.preventDefault(); if (first) { input.value = ''; first.click(); } } else if (e.key === 'Escape' && input.value) { e.preventDefault(); input.value = ''; sift(input); input.focus(); }
+});
 // Lọc theo thẻ: các thẻ có trong việc của người đang chọn, dùng nhiều đứng trước, kèm số việc. Bấm lần nữa thì bỏ lọc.
 // Việc lặp lại đã xong nhiều lần chỉ đếm một, như số thẻ đang thấy trên Kanban. Report là nơi thống kê nên đếm đủ.
 export function tagGroup(limit = 6) {
@@ -75,7 +105,7 @@ export function tagGroup(limit = 6) {
   return group('tags', 'Tags', list.length ? `<div class="tagset">${show.map((x) => `<button id="opt-g-${esc(encodeURIComponent(x.key))}" class="${tagTone(x.name)}" data-act="by-tag" data-n="${esc(x.name)}" aria-pressed="${x.key === on}" aria-label="Tag ${esc(x.name)}, ${x.n} task${x.n === 1 ? '' : 's'}" title="${esc(x.name)}"><span class="hash">${esc(x.name)}</span><b>${x.n}</b></button>`).join('')}${list.length > few.length ? `<button id="opt-tags" class="more" data-act="tags">${ui.tags ? 'Show fewer' : `+${list.length - show.length} more`}</button>` : ''}</div>` : '<p class="muted">No tags on these tasks.</p>');
 }
 // Bảy ngày trong tuần đang xem, từ thứ Hai: thấy ngay thứ, cuối tuần, ngày lễ và hôm nay.
-function dayGroup() {
+export function dayGroup() {
   const day = ui.day, from = monday(day), now = today(), off = holidays();
   return group('day', 'Date', `<div class="whead"><button id="opt-prev" data-act="day" data-n="-7" aria-label="Previous week">${icon('prev')}</button><button id="opt-cal" data-act="pickday" aria-haspopup="dialog" aria-label="Week ${weekNo(day)}, ${dates(from, addDays(from, 6))}. Open the calendar"><b>${dates(from, addDays(from, 6))}</b><small>Week ${weekNo(day)}</small></button><button id="opt-next" data-act="day" data-n="7" aria-label="Next week">${icon('next')}</button></div>
     <div class="week">${Array.from({ length: 7 }, (_, i) => addDays(from, i)).map((d) => { const x = holidayOn(d, off), text = x ? esc(x.name) : d === now ? 'Today' : ''; return `<button id="opt-${d}" data-act="goday" data-n="${d}" class="${isWeekend(d) ? 'we ' : ''}${x ? 'hol ' : ''}${d === now ? 'now' : ''}" aria-pressed="${d === day}"${x ? ` title="${text}"` : ''}><small>${weekday(d)}</small><b>${Number(d.slice(8))}</b><span>${text}</span></button>`; }).join('')}</div>`, nowButton(day !== now));
@@ -91,16 +121,19 @@ const importantField = (v) => ({ name: 'important', label: 'Important', type: 'd
 const linksField = (v) => ({ name: 'links', label: 'Links to files or reports', type: 'links', value: v, find: hasNew() && store.all('library').length ? (q) => docsLike(q, store.all('library')) : null });
 const tagsField = (v) => ({ name: 'tags', label: 'Tags', type: 'tags', value: v, use: tagUse(store.all('tasks')) });
 const noteField = (v) => ({ name: 'note', label: 'Notes', type: 'area', value: v, rows: 2 });
+const needField = (v) => ({ name: 'need', label: 'Time needed (optional)', type: 'need', value: v });
+// need trong form là số phút dạng chữ, trống là chưa ghi. Không ghi thì công việc không mang mục này.
+const withNeed = ({ need: _, ...t }, need) => (num(need) > 0 ? { ...t, need: num(need) } : t);
 // Lý do kẹt chỉ đi cùng trạng thái Blocked: việc hết kẹt thì bỏ lý do cũ. Bản schema.sql cũ không cho Member ghi mục này.
 const withReason = (t, why) => { const b = t.status === 'blocked' ? why ?? t.blocker ?? '' : ''; return !hasExtras() || b === (t.blocker ?? '') ? t : { ...t, blocker: b }; };
-const reason = (t) => (t.status === 'blocked' && t.blocker ? `<p class="stuck">${icon('alert')}<span>${esc(t.blocker)}</span></p>` : '');
+export const reason = (t) => (t.status === 'blocked' && t.blocker ? `<p class="stuck">${icon('alert')}<span>${esc(t.blocker)}</span></p>` : '');
 // before: bao nhiêu lần trước đã xong mà không hiện ở đây.
 const again = (t, before = 0) => { const r = chainOf(t)?.head?.repeat; return r || before ? ['t-slate', [r ? EVERY.find(([k]) => k === r.every)[2] : '', before ? `${before} done before` : ''].filter(Boolean).join(', '), 'repeat'] : 0; };
-const flags = (t, before) => [t.priority === 'high' ? ['t-butter', 'High priority', 'flag'] : 0, t.important === 'high' ? ['t-lilac', 'Important', 'star'] : 0, again(t, before)].filter(Boolean).map(([tone, l, ic]) => pill(`${tone} mark`, l, ic)).join('');
+export const flags = (t, before) => [t.priority === 'high' ? ['t-butter', 'High priority', 'flag'] : 0, t.important === 'high' ? ['t-lilac', 'Important', 'star'] : 0, again(t, before)].filter(Boolean).map(([tone, l, ic]) => pill(`${tone} mark`, l, ic)).join('');
 
 // Lưu một việc mới. Member giao cho người khác thì việc đứng tên mình cho tới khi người đó nhận. subs: danh sách việc nhỏ lấy từ form.
-export async function createTask({ subs, repeat, status = 'todo', ...v }, id = newId('t')) {
-  if (!v.tags?.length || !hasTags()) delete v.tags;
+export async function createTask({ subs, repeat, status = 'todo', need, ...rest }, id = newId('t')) {
+  const v = withNeed(rest, hasPlans() ? need : 0); if (!v.tags?.length || !hasTags()) delete v.tags;
   const at = now(), t = { id, status, progress: status === 'done' ? 100 : 0, start: v.start, end: v.end, memberId: store.me };
   const one = isManager() ? { ...t, ...v } : askFor(t, v, store.me, at), all = repeat && hasRepeat() ? setRepeat(one, JSON.parse(repeat), today()) : one, list = JSON.parse(subs || '[]');
   await store.save('tasks', list.length ? fromSubs({ ...all, ...takeSubs(all, list, store.me, at, isManager()) }) : all); visit(id); return id;
@@ -118,7 +151,7 @@ export function newTask(p = {}) {
       { name: 'title', label: 'Task name', value: p.title ?? '', required: true, auto: 'off', names: usedNames() },
       { name: 'memberId', label: 'Assignee', type: 'person', ...assignees(memberId, !lock), value: memberId, hint: lock ? HANDOVER : '' },
       { type: 'dates', label: 'Start date', label2: DUE, start: p.start ?? day, end: p.end ?? addDays(day, 1), repeat: hasRepeat() ? {} : null },
-      ...(hasRepeat() ? [{ name: 'repeat', type: 'repeat', fresh: true }] : []),
+      ...(hasRepeat() ? [{ name: 'repeat', type: 'repeat', fresh: true }] : []), ...(hasPlans() ? [needField(p.need)] : []),
       priorityField(p.priority), importantField(p.important), ...(hasTags() ? [tagsField(p.tags)] : []), ...(hasNew() ? [subsField({ memberId }, lock)] : []), linksField([]), noteField(''),
     ],
     check: checkTask,
@@ -150,6 +183,7 @@ export function editTask(id, draft) {
       only(lock, { name: 'memberId', label: 'Assignee', type: 'person', ...assignees(t.memberId, !ask || !t.memberId), value: t.memberId, hint: ask ? HANDOVER : '' }, avatar(store.get('members', t.memberId), true) + esc(who(t.memberId))),
       ...(lock ? [{ name: 'start', label: 'Start date', half: true, fixed: esc(dmy(t.start)) }, { name: 'end', label: DUE, half: true, fixed: esc(dmy(t.end)) }] : [{ type: 'dates', label: 'Start date', label2: DUE, start: t.start, end: t.end, repeat: turnable ? { value: !!rule } : null }]), ...(turnable ? [{ name: 'repeat', type: 'repeat', value: rule, task: t }] : []), ...repeatNote,
       ...(ask && !lock ? [{ type: 'html', html: '<div class="why" hidden><p class="tip">A supervisor or an admin must approve new dates. The current dates stay until then.</p>' }, { name: 'why', label: 'Reason for the new dates (optional)', value: '' }, { type: 'html', html: '</div>' }] : []),
+      ...(hasPlans() ? [...(lock && !needOf(t) ? [] : [only(lock, needField(needOf(t)), spell(needOf(t)))]), { type: 'html', html: planner.field(t) }] : []),
       only(lock, priorityField(t.priority), nameOf(PRIORITIES, levelOf(PRIORITIES, t.priority))), only(lock || !hasExtras(), importantField(t.important), nameOf(IMPORTANCE, levelOf(IMPORTANCE, t.important))),
       ...(noTags && !tags.length ? [] : [only(noTags, tagsField(tags), `<span class="tags">${tags.map(tagPill).join('')}</span>`)]),
       ...subs,
@@ -158,11 +192,12 @@ export function editTask(id, draft) {
       only(view, linksField(t.links), linkList(t.links) || 'No links'), only(view, noteField(t.note), esc(t.note) || 'No notes'),
     ],
     check: checkTask,
-    onSave: view ? null : async ({ progress, blocked, blocker, links, subs, tags: marks, repeat, ...rest }, force) => {
+    onSave: view ? null : async ({ progress, blocked, blocker, links, subs, tags: marks, repeat, need, ...rest }, force) => {
       let cur = t; if (force && ask) { await store.refresh(); cur = store.get('tasks', t.id) ?? t; } // ghi đè nhưng không kéo lùi phần đã được duyệt
       const v = { ...(lock ? { note: rest.note } : rest), links: splitLinks(links) }, list = noTags ? null : JSON.parse(marks || '[]'); if (list && (list.length || cur.tags)) v.tags = list;
       let next = lock ? { ...cur, ...v } : ask ? askFor({ ...cur, start: t.start, end: t.end, memberId: t.memberId }, v, store.me, now()) : settle(cur, v);
       if (ask) Object.assign(next, { start: cur.start, end: cur.end, memberId: cur.memberId });
+      if (need !== undefined) next = withNeed(next, need);
       if (turnable) next = setRepeat(next, repeat && still() ? JSON.parse(repeat) : null, today()); // lần kế tiếp vừa được tạo thì luật lặp đã nằm ở đó
       if (subs !== undefined) Object.assign(next, takeSubs(next, JSON.parse(subs), store.me, now(), !ask));
       return store.save('tasks', withReason(applyProgress({ ...next, status: num(progress) === 0 && num(t.progress) === 0 && t.status === 'todo' ? 'todo' : t.status === 'blocked' ? 'doing' : t.status }, progress, blocked), blocker), tag(force));
@@ -178,6 +213,9 @@ export function editTask(id, draft) {
   f.addEventListener('click', (e) => {
     const b = e.target.closest('[data-turn]'), more = e.target.closest('[data-older]');
     if (b && !unsaved('Save or close this form before you open another task.')) editTask(b.dataset.turn);
+    // Giờ đã xếp: bấm vào thì sang đúng ngày đó trong tab Today | Schedule. Nút Plan time cũng sang đó để thấy chỗ còn trống.
+    const slot = e.target.closest('[data-plan]'), plan = e.target.closest('[data-plan-new]');
+    if ((slot || plan) && !unsaved('Save or close this form before you open the schedule.')) { closeDialog(); planner.open(slot ? { slot: slot.dataset.plan } : { task: t.id }); }
     if (more) { const l = f.querySelectorAll('.diary li[hidden]'); l.forEach((x) => { x.hidden = false; }); more.closest('li').remove(); l[0]?.querySelector('button')?.focus(); }
   });
   // Việc của người khác: vẫn đánh dấu được việc nhỏ giao cho mình, lưu ngay không cần bấm Save.
@@ -206,7 +244,7 @@ export const describe = (t, kind, a) => (kind === 'dates' ? range(t, a) : kind =
 const requests = () => store.all('tasks').flatMap((t) => Object.entries(t.asks ?? {}).map(([kind, a]) => ({ t, kind, a }))).sort((x, y) => (x.a.at < y.a.at ? -1 : 1));
 const forMe = ({ kind, a }) => isManager() || (isGive(kind) && a.to === access.memberId);
 export const toDecide = () => requests().filter(forMe);
-function requestsPanel() {
+export function requestsPanel() {
   const decide = toDecide(), mine = requests().filter((r) => !forMe(r) && r.t.memberId === access.memberId), since = new Date(Date.now() - 3 * 864e5).toISOString();
   const answers = access.memberId ? store.all('tasks').filter((t) => t.answer?.to === access.memberId && t.answer.by !== access.memberId && t.answer.at > since).sort((a, b) => (a.answer.at < b.answer.at ? 1 : -1)) : [];
   if (!decide.length && !mine.length && !answers.length) return '';
@@ -256,43 +294,16 @@ export function dailyUpdate(taskId, { day = ui.tab === 'today' ? ui.day : today(
   }, null, { title: 'Which <b>day</b> is this for?', jump: [[today(), 'Today'], [addDays(today(), -1), 'Yesterday']] });
 }
 
-export const oldDb = () => (oldDatabase() ? `<p class="warn"><b>The database needs an update.</b> Run the latest supabase/schema.sql in the Supabase SQL Editor. Until then, ${!hasRequests() ? 'members cannot create tasks or send requests' : access.schema < 3 ? 'members cannot change Important or write why a task is blocked' : !hasNew() ? 'sub tasks, the Library and notifications stay off' : access.schema < 5 ? 'members cannot add tags or change their own name and department' : 'tasks cannot repeat and tags cannot be merged'}. Your data is kept.</p>` : '');
+export const oldDb = () => (oldDatabase() ? `<p class="warn"><b>The database needs an update.</b> Run the latest supabase/schema.sql in the Supabase SQL Editor. Until then, ${!hasRequests() ? 'members cannot create tasks or send requests' : access.schema < 3 ? 'members cannot change Important or write why a task is blocked' : !hasNew() ? 'sub tasks, the Library and notifications stay off' : access.schema < 5 ? 'members cannot add tags or change their own name and department' : access.schema < 6 ? 'tasks cannot repeat and tags cannot be merged' : 'the schedule and the time needed for each task stay off'}. Your data is kept.</p>` : '');
 
 /* ---------- Summary: mỗi việc một dòng gồm người, tên, hạn và %. Vạch dưới chạy theo tiến độ ---------- */
-const slim = (t, lead, acts, { p = t.progress, day, tag = 'article', more = '', mark = '' } = {}) => {
+export const slim = (t, lead, acts, { p = t.progress, day, tag = 'article', more = '', mark = '' } = {}) => {
   const n = clamp(num(p), 0, 100), late = isLate(t, day);
   return `<${tag} class="${tag === 'li' ? '' : 'card '}slim ${esc(t.status)}" data-id="${esc(t.id)}"${more} style="--p:${n}">${lead}<button class="link" data-act="task" data-id="${esc(t.id)}" title="${esc(t.title)}">${esc(t.title)}</button><small class="when${late ? ' late' : ''}">${mark}<span class="sr">${late ? 'Overdue since ' : 'Due '}</span>${dm(t.end)}</small><b>${n}%</b>${acts}</${tag}>`;
 };
 export const addLike = (t) => plus('task', t.id, `Add a task like ${t.title}`);
 // flag: ở Eisenhower không có cột Blocked nên thẻ tự báo
 export const slimCard = (t, flag) => slim(t, faceOf(store.get('members', t.memberId)), addLike(t), { more: ` data-end="${esc(t.end)}"${canUpdate(t) ? ' data-move' : ''}`, mark: flag === true && t.status === 'blocked' ? `<span title="Blocked">${icon('alert')}<span class="sr">Blocked. </span></span>` : '' });
-
-// Việc nhỏ do người khác giao: hiện trong phần của người giữ, đánh dấu xong tại chỗ. Việc đã xong chỉ hiện trong ngày làm xong.
-const givenOn = (day) => store.all('tasks').flatMap((t) => subsOf(t).filter((s) => s.memberId && s.memberId !== t.memberId && (s.done ? s.doneAt && iso(new Date(s.doneAt)) === day : t.start <= day && t.status !== 'done')).map((s) => ({ t, s })));
-export function todayView() {
-  const day = ui.day, small = isBrief(), ups = store.all('updates').filter((u) => u.date === day), given = givenOn(day);
-  const open = store.all('tasks').filter((t) => (t.start <= day && t.status !== 'done') || ups.some((u) => u.taskId === t.id));
-  const groups = [...store.all('members').sort((a, b) => (a.id === store.me ? -1 : b.id === store.me ? 1 : a.name.localeCompare(b.name, 'vi'))), { id: '', name: 'Unassigned', role: '' }]
-    .map((m) => ({ m, list: open.filter((t) => (store.get('members', t.memberId) ? t.memberId : '') === m.id).sort(byEnd), subs: given.filter((x) => x.s.memberId === m.id) })).filter((g) => (g.list.length || g.m.id) && (!ui.member || g.m.id === ui.member));
-  // Số liệu ở trên đi theo người đang chọn. Xem một người thì ô đầu đếm số việc đã cập nhật thay cho số người.
-  const seen = ui.member ? groups.flatMap((g) => g.list) : open, withWork = groups.filter((g) => g.m.id && g.list.length), sent = withWork.filter((g) => ups.some((u) => u.memberId === g.m.id));
-  const late = seen.filter((t) => isLate(t, day)).length, stuck = seen.filter((t) => t.status === 'blocked').length;
-  const x = holidayOn(day);
-  const update = (t, u, html, cls = '') => (canUpdate(t) ? `<button id="up-${esc(t.id)}" class="${cls}" data-act="update" data-id="${esc(t.id)}"${cls ? ` aria-label="${u ? 'Edit the update for' : 'Update'} ${esc(t.title)}" title="${u ? 'Edit the update' : 'Update'}"` : ''}>${html}</button>` : '');
-  const state = (t) => `<span class="st" title="${nameOf(STATUSES, t.status)}">${{ blocked: icon('alert'), done: icon('check') }[t.status] ?? '<i></i>'}<span class="sr">${nameOf(STATUSES, t.status)}</span></span>`;
-  const row = (t) => { const u = ups.find((x) => x.taskId === t.id), p = u?.progress ?? t.progress;
-    if (small) return slim(t, state(t), update(t, u, icon('edit'), 'plus') + addLike(t), { p, day, tag: 'li' });
-    return `<li class="${esc(t.status)}" data-id="${esc(t.id)}"><div class="what"><button class="link" data-act="task" data-id="${esc(t.id)}">${esc(t.title)}</button><small>${pill(t.status, nameOf(STATUSES, t.status))}${flags(t)}<span class="${isLate(t, day) ? 'late' : ''}">${isLate(t, day) ? 'Overdue since ' : 'Due '}${dm(t.end)}</span></small>${tagRow(t)}${subBar(t)}</div>
-    ${meter(p)}
-    <div class="said">${u ? `${esc(u.done)}${u.issue ? `<em>Issue: ${esc(u.issue)}</em>` : ''}` : '<span class="muted">No update for this day</span>'}${u?.issue && u.issue === t.blocker ? '' : reason(t)}${linkList([...new Set([...(u?.links ?? []), ...(t.links ?? [])])])}</div>
-    <div class="rowacts">${update(t, u, u ? 'Edit' : 'Update')}${addLike(t)}</div></li>`; };
-  const part = ({ t, s }) => `<li class="given">${subTick(t, s)}<small>${pill('t-lilac', 'Sub task', 'steps')}<span>of <button class="link" data-act="task" data-id="${esc(t.id)}" title="${esc(t.title)}">${esc(t.title)}</button></span>${subNote({ ...s, end: s.end || t.end }, s.memberId)}</small></li>`;
-  return `${head(`Daily progress, ${weekday(day)} ${dmy(day)}`, dayGroup(), peopleGroup(4))}
-  ${x ? `<p class="holnote">${icon('star')}<span><b>${esc(x.name)}</b>${x.start === x.end ? '' : `, ${dates(x.start, x.end)}`}${x.note ? `. ${esc(x.note)}` : ''}</span></p>` : ''}
-  <dl class="figures">${ui.member ? figure('t-lilac', 'edit', 'Tasks updated', `${seen.filter((t) => ups.some((u) => u.taskId === t.id)).length}/${seen.length}`) : figure('t-lilac', 'users', 'People updated', `${sent.length}/${withWork.length}`)}${figure('t-blue', 'list', 'Open tasks', seen.filter((t) => t.status !== 'done').length)}${figure(late ? 't-rose' : 't-mint', late ? 'clock' : 'check', 'Overdue', late)}${figure(stuck ? 't-peach' : 't-mint', stuck ? 'alert' : 'check', 'Blocked', stuck)}</dl>
-  ${oldDb()}${requestsPanel()}
-  <div class="people">${groups.map(({ m, list, subs }) => `<section class="person"><div class="phead">${avatar(m)}<h3>${esc(m.name)}<small>${esc(m.role)}</small></h3>${m.id && list.length ? (ups.some((u) => u.memberId === m.id) ? pill('t-mint', 'Updated', 'check') : pill('t-slate', 'Not updated', 'clock')) : ''}${plus('who', m.id, m.id ? `Add a task for ${m.name}` : 'Add a task without an assignee')}</div>${list.length || subs.length ? `<ul class="rows">${list.map(row).join('')}${subs.map(part).join('')}</ul>` : `<p class="muted">No open tasks.${ui.member ? ` ${showAll()}` : ''}</p>`}</section>`).join('') || '<p class="empty">No members yet. Add people in Data.</p>'}</div>`;
-}
 
 const bigCard = (t, before = 0) => { const can = canUpdate(t), wait = Object.keys(t.asks ?? {}).length, marks = flags(t, before); return `<article class="card" data-id="${esc(t.id)}" data-end="${esc(t.end)}"${can ? ' data-move' : ''}>${marks || wait ? `<p class="flags">${marks}${wait ? pill('t-slate mark', 'Waiting for approval', 'clock') : ''}</p>` : ''}<button class="link" data-act="task" data-id="${esc(t.id)}">${esc(t.title)}</button>
     <p class="owner">${avatar(store.get('members', t.memberId), true)}<span>${esc(who(t.memberId))}</span>${addLike(t)}</p>${tagRow(t)}${meter(t.progress)}${subBar(t)}${reason(t)}${linkList(t.links)}

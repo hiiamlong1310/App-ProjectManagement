@@ -1,7 +1,7 @@
 // Bộ nhớ chung của app: đọc từ nơi lưu, giữ bản sao trong bộ nhớ, báo khi có thay đổi.
 import { tickSub, nextTask, mergeTags } from './model.js';
-// library: sơ đồ nhánh tài liệu. notices: thông báo của riêng người đang đăng nhập, chỉ có ở nơi lưu có hàm readNotices.
-export const COLLECTIONS = ['settings', 'members', 'tasks', 'updates', 'library', 'notices'];
+// library: sơ đồ nhánh tài liệu. plans: lịch làm việc, mỗi người mỗi ngày một bản ghi (js/plan.js). notices: thông báo của riêng người đang đăng nhập, chỉ có ở nơi lưu có hàm readNotices.
+export const COLLECTIONS = ['settings', 'members', 'tasks', 'updates', 'library', 'plans', 'notices'];
 
 export class Store extends EventTarget {
   adapter = null; me = ''; problems = []; lastSync = null;

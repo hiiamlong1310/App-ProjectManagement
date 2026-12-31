@@ -1,11 +1,15 @@
 // Tab Report: chỉ dùng biểu đồ, liếc qua là biết dự án tới đâu, ai nhiều việc, ai rảnh và cần nhắc ai.
-import { esc, today, addDays, diffDays, dm, dmy, weekday, weekNo, monday, clamp } from '../util.js';
+import { esc, today, addDays, diffDays, dm, dmy, dates, weekday, weekNo, monday, clamp } from '../util.js';
 import { store } from '../store.js';
-import { holidays } from '../holidays.js';
+import { holidays, holidayOn } from '../holidays.js';
+import { hasPlans } from '../access.js';
+import { planNow, shiftOn, workHours } from '../hours.js';
+import { clock, hrs, spell, timeOf, finishOf, workload, planned } from '../plan.js';
+import { spoken } from '../pickers.js';
 import { STATUSES, nameOf } from '../model.js';
 import { avatar, pill, plus, tagPill } from '../ui.js';
 import { icon } from '../icons.js';
-import { curve, split, load, busy, deadlines, habit, expand, isOpen } from '../stats.js';
+import { curve, split, load, busy, deadlines, habit, expand, isOpen, track } from '../stats.js';
 import { tagsOf, hasTag, tagStats, tagKey, tagTone } from '../tags.js';
 import { head, peopleGroup, tagGroup, chosen, ofPerson, tagNow, short, ui, isBrief } from './tasks.js';
 
@@ -16,6 +20,7 @@ const tip = (...lines) => ` data-tip="${esc(lines.filter(Boolean).join('\n'))}"`
 const panel = (name, title, say, body) => `<section class="chart c-${name}"><h3>${title}</h3>${say ? `<p class="say">${say}</p>` : ''}${body}</section>`;
 // Đang lọc theo thẻ: biểu đồ nào chỉ tính việc có thẻ đó thì ghi thẻ cạnh tên, biểu đồ nào vẫn tính mọi việc thì nói rõ.
 const only = () => (tagNow() ? ` ${tagPill(tagNow())}` : ''), allWork = () => (tagNow() ? ' This chart counts all tasks.' : '');
+const hours = (m) => `${hrs(m)} h`, STATES = ['doing', 'blocked', 'todo'];
 const none = (text, ic = 'check') => `<p class="calm">${icon(ic)}${text}</p>`;
 const dim = (id) => (ui.member && ui.member !== id ? ' dim' : '');
 const person = (m, info = '') => `<button class="name" data-act="focus" data-id="${esc(m.id)}" aria-pressed="${ui.member === m.id}" title="${esc(m.name)}" aria-label="${esc(m.name)}${info ? `, ${esc(info)}` : ''}. Show only this person">${avatar(m, true)}<span>${esc(short(m))}</span></button>`;
@@ -54,17 +59,51 @@ function tagChart(list, now) {
   return `<div class="bytag"><h4>By tag${bare ? `<small>${count(bare, 'task')} without a tag</small>` : ''}</h4><ul class="bars">${show.map(row).join('')}</ul>${all.length > few.length ? `<button id="tb-more" class="link" data-act="tags">${ui.tags ? 'Show fewer tags' : `Show all ${all.length} tags`}</button>` : ''}</div>`;
 }
 /* 3. Ai nhiều việc, ai ít việc */
-function loadChart(rows) {
+// Hai cột cạnh nhau, mỗi cột một thước đo riêng: số việc đang mở, và số giờ còn phải làm (đã xếp lịch và chưa xếp).
+function loadChart(rows, left) {
   const people = rows.filter((r) => r.m), max = Math.max(1, ...rows.map((r) => r.total)), most = Math.max(0, ...people.map((r) => r.total)), least = Math.min(...people.map((r) => r.total)), mean = people.reduce((s, r) => s + r.total, 0) / (people.length || 1);
   if (!people.length) return panel('load', 'Workload by person', '', none('No members yet', 'users'));
   const by = (n) => people.filter((r) => r.total === n).map((r) => esc(short(r.m)));
-  const say = !most ? 'Nobody has an open task.' : most === least ? 'Work is spread evenly.' : `Most open tasks: <b>${names(by(most), 2)}</b>. Fewest: <b>${names(by(least), 2)}</b>.`;
-  const row = (r, i) => { const info = r.total ? [...['doing', 'blocked', 'todo'].filter((k) => r[k]).map((k) => `${r[k]} ${nameOf(STATUSES, k).toLowerCase()}`), r.late ? `${r.late} overdue` : '', r.subs ? `Including ${count(r.subs, 'sub task')} from others` : ''].filter(Boolean) : [], id = r.id || 'none';
-    return `<li class="${r.m ? dim(r.id).trim() : ui.member ? 'dim' : ''}" style="--i:${i}">${r.m ? who(r.m, 'load', [count(r.total, 'open task'), ...info].join(', ')) : `<span class="name">${avatar(null, true)}<span>Unassigned</span></span>`}<div class="track"${tip(count(r.total, 'open task'), ...info)}><div class="stack">${['doing', 'blocked', 'todo'].map((k) => `<i class="s-${k}" data-k="load-${esc(id)}-${k}" style="--v:${((r[k] / max) * 100).toFixed(2)}"></i>`).join('')}<b>${r.total}</b></div></div></li>`; };
-  return panel('load', `Workload by person${only()}`, say, `<ul class="bars">${rows.map(row).join('')}${most > least ? `<li class="mean" aria-hidden="true"><span></span><div class="track"><u style="--v:${((mean / max) * 100).toFixed(2)}"><small>Average ${Number(mean.toFixed(1))}</small></u></div></li>` : ''}</ul>
-  <p class="key">${['doing', 'blocked', 'todo'].map((k) => `<span><i class="s-${k}"></i>${nameOf(STATUSES, k)}</span>`).join('')}</p>`);
+  const long = Math.max(0, ...people.map((r) => left(r.id).left)), top = Math.max(1, ...rows.map((r) => left(r.id).left)), avg = people.reduce((s, r) => s + left(r.id).left, 0) / people.length;
+  const say = !most ? 'Nobody has an open task.' : `${most === least ? 'Everyone has the same number of tasks.' : `Most open tasks: <b>${names(by(most), 2)}</b>.${long ? '' : ` Fewest: <b>${names(by(least), 2)}</b>.`}`}${long ? ` Most hours left: <b>${names(people.filter((r) => left(r.id).left === long).map((r) => esc(short(r.m))), 2)}</b>.` : ''}`;
+  const work = (r) => { const x = left(r.id), k = `hours-${esc(r.id || 'none')}`; return `<div class="track"${tip(`${hours(x.left)} left`, ...howFar(x), x.blank ? `${count(x.blank, 'task')} without a time` : '')}><div class="stack"><i class="w-plan" data-k="${k}-plan" style="--v:${((x.ahead / top) * 100).toFixed(2)}"></i><i class="w-rest" data-k="${k}-rest" style="--v:${((x.rest / top) * 100).toFixed(2)}"></i><b>${hrs(x.left)}</b></div></div>`; };
+  const line = (v, max, text) => `<div class="track"><u style="--v:${((v / max) * 100).toFixed(2)}"><small>Average ${text}</small></u></div>`;
+  const row = (r, i) => { const info = r.total ? [...STATES.filter((k) => r[k]).map((k) => `${r[k]} ${nameOf(STATUSES, k).toLowerCase()}`), r.late ? `${r.late} overdue` : '', r.subs ? `Including ${count(r.subs, 'sub task')} from others` : ''].filter(Boolean) : [], id = r.id || 'none';
+    return `<li class="${r.m ? dim(r.id).trim() : ui.member ? 'dim' : ''}" style="--i:${i}">${r.m ? who(r.m, 'load', [count(r.total, 'open task'), ...info, ...(long ? [`${spell(left(r.id).left)} of work left`] : [])].join(', ')) : `<span class="name">${avatar(null, true)}<span>Unassigned</span></span>`}<div class="track"${tip(count(r.total, 'open task'), ...info)}><div class="stack">${STATES.map((k) => `<i class="s-${k}" data-k="load-${esc(id)}-${k}" style="--v:${((r[k] / max) * 100).toFixed(2)}"></i>`).join('')}<b>${r.total}</b></div></div>${long ? work(r) : ''}</li>`; };
+  return panel('load', `Workload by person${only()}`, say, `<ul class="bars${long ? ' pairs' : ''}">${long ? '<li class="cols" aria-hidden="true"><span></span><span>Open tasks</span><span>Hours left</span></li>' : ''}${rows.map(row).join('')}${most > least || long ? `<li class="mean" aria-hidden="true"><span></span>${line(mean, max, Number(mean.toFixed(1)))}${long ? line(avg, top, hours(avg)) : ''}</li>` : ''}</ul>
+  <p class="key">${STATES.map((k) => `<span><i class="s-${k}"></i>${nameOf(STATUSES, k)}</span>`).join('')}${long ? KEY.slice(1).join('') : ''}</p>`);
 }
-/* 4. Ai rảnh trong 3 tuần tới */
+/* 4. Mỗi việc mất bao lâu: đã làm, đã xếp lịch, chưa xếp, và lúc dự kiến xong. Việc xong trong 2 tuần gần đây vẫn nằm lại để biết đã mất bao lâu. */
+const KEY = ['<span><i class="w-done"></i>Done</span>', '<span><i class="w-plan"></i>Planned</span>', '<span><i class="w-rest"></i>Not planned yet</span>'], TIMES = 7;
+const howFar = (x) => [x.done ? `${hours(x.done)} done` : '', x.ahead ? `${hours(x.ahead)} planned` : '', x.rest ? `${hours(x.rest)} not planned yet` : ''];
+function timeChart(list, ups, now) {
+  const plan = planNow(), since = addDays(now, -13), rows = list.map((t) => { const l = plan.of.get(t.id) ?? [], end = isOpen(t) ? null : track(t, ups, now).at(-1)[0]; return { t, end, x: timeOf(t, l), f: finishOf(t, l, plan.now) }; });
+  const all = rows.filter((r) => r.x.total && (!r.end || r.end >= since)).sort((a, b) => b.x.total - a.x.total || a.t.title.localeCompare(b.t.title, 'vi')), open = rows.filter((r) => !r.end), blank = open.filter((r) => !r.x.total).length, timed = open.length - blank;
+  if (!all.length) return panel('time', `Time per task${only()}`, '', none('No task has a time yet. Fill in “Time needed” in a task, or drag it into the Schedule.', 'clock'));
+  const sum = (k) => open.reduce((n, r) => n + r.x[k], 0), max = all[0].x.total, shown = ui.times || all.length <= TIMES + 1 ? all : all.slice(0, TIMES);
+  const say = `${timed ? `<b>${hours(sum('left'))}</b> left in ${count(timed, 'open task')}${sum('ahead') ? `, ${sum('rest') ? hours(sum('ahead')) : 'all'} planned` : ''}.` : 'No open task has a time yet.'}${blank && timed ? ` ${count(blank, 'task')} ${blank > 1 ? 'have' : 'has'} no time yet.` : ''}`;
+  const row = ({ t, end, x, f }, i) => { const m = store.get('members', t.memberId), by = m?.name ?? 'Unassigned', len = end ? (x.past ? `Took ${hours(x.past)}` : `${hours(x.need)} estimated`) : `${hours(x.total)} in total`, at = f && `${f.day === now ? 'Today' : dm(f.day)}, ${clock(f.at)}`;
+    const when = end ? `Done ${dm(end)}` : f ? `Planned finish: ${spoken(f.day)} at ${clock(f.at)}${f.passed ? '. It should be done by now' : ''}` : `${hours(x.rest)} to plan`, info = end ? [x.past && x.need ? `Estimated ${hours(x.need)}` : '', when] : [...howFar(x), f ? when : ''];
+    return `<li style="--i:${i}"><button class="name" data-act="task" data-id="${esc(t.id)}" aria-label="${esc([t.title, by, len, ...info].filter(Boolean).join(', '))}">${avatar(m, true)}<span>${esc(t.title)}</span></button><div class="track"${tip(len, t.title, by, ...info)}><div class="stack">${[['done', x.done], ['plan', x.ahead], ['rest', x.rest]].map(([k, v]) => `<i class="w-${k}" data-k="time-${esc(t.id)}-${k}" style="--v:${((v / max) * 100).toFixed(2)}"></i>`).join('')}<b>${hours(x.total)}</b></div></div><small class="when${end ? ' did' : f?.passed ? ' past' : ''}">${end ? `${icon('check')}${when}` : f ? `${f.passed ? icon('alert') : ''}${at}` : when}</small></li>`; };
+  return panel('time', `Time per task${only()}`, say, `<ul class="bars times"><li class="cols" aria-hidden="true"><span>Task</span><span>Time needed</span><span>Planned finish</span></li>${shown.map(row).join('')}</ul>
+  <p class="key">${KEY.join('')}${all.length > TIMES + 1 ? `<button type="button" id="rt-more" class="link" data-act="times" aria-expanded="${!!ui.times}">${ui.times ? 'Show fewer' : `Show all ${all.length} tasks`}</button>` : ''}</p>`);
+}
+/* 5. Giờ đã xếp trong tuần của từng người, tách riêng tăng ca. Bấm vào một ngày để mở lịch của ngày đó. */
+let week = ''; // thứ Hai của tuần đang xem, trống là tuần này
+export const moveWeek = (n) => { const now = monday(today()), to = addDays(week || now, n * 7); week = !n || to === now ? '' : to; };
+function weekChart(members, off) {
+  const from = week || monday(today()), days = Array.from({ length: 7 }, (_, i) => addDays(from, i)), hoursOn = workHours(), shift = (d) => shiftOn(d, off, hoursOn), rows = planned(days, members, planNow().list, shift), cap = days.reduce((n, d) => { const x = shift(d); return n + (x ? x[1] - x[0] : 0); }, 0);
+  const max = Math.max(600, ...rows.flatMap((r) => r.cells.map((c) => c.all))), extra = rows.filter((r) => r.over).sort((a, b) => b.over - a.over), any = rows.some((r) => r.all), nth = diffDays(monday(today()), from) / 7, name = { '-1': 'last week', 0: 'this week', 1: 'next week' }[nth] ?? `in week ${weekNo(from)}`;
+  const nav = `<div class="wnav" role="group" aria-label="Week"><button type="button" id="rw-prev" data-act="rep-week" data-n="-1" aria-label="Previous week" title="Previous week">${icon('prev')}</button><button type="button" id="rw-now" data-act="rep-week" data-n="0"${week ? ' title="Back to this week"' : ' disabled'}>${dates(from, days[6])}</button><button type="button" id="rw-next" data-act="rep-week" data-n="1" aria-label="Next week" title="Next week">${icon('next')}</button></div>`;
+  const say = !any ? `Nothing is planned ${name}.` : `${extra.length ? `Overtime: ${names(extra.map((r) => `<b>${esc(short(r.m))}</b> ${hours(r.over)}`))}.` : `No overtime ${name}.`}`;
+  const cell = (r, c, i, j) => { const d = days[j], text = c.all ? `${spell(c.all)} planned${c.over ? `, ${spell(c.over)} overtime` : ''}` : 'Nothing planned', at = `${weekday(d)} ${dm(d)}`, tasks = [...new Set(c.list.map((b) => b.s?.title ?? b.t.title))];
+    return `<td role="cell" class="${d === today() ? 'now' : ''}"><button type="button" class="hr" data-act="plan-day" data-n="${d}" data-id="${esc(r.m.id)}" aria-label="${esc(`${r.m.name}, ${at}: ${text}. Open the schedule`)}"${tip(text, `${r.m.name}, ${at}`, ...tasks.slice(0, 5).map((t) => `– ${t}`), tasks.length > 5 ? `and ${tasks.length - 5} more` : '')}><i style="--i:${i + j};--on:${((c.on / max) * 100).toFixed(1)};--ot:${((c.over / max) * 100).toFixed(1)}"></i>${c.all ? `<span>${hrs(c.all)}</span>` : ''}</button></td>`; };
+  const table = !rows.length ? none('No members yet', 'users') : `<table class="heat week-hours" role="table" aria-label="Planned hours, ${dates(from, days[6])}"><thead role="rowgroup"><tr role="row"><td role="cell"></td>${days.map((d) => { const h = holidayOn(d, off); return `<th scope="col" role="columnheader" class="${d === today() ? 'now' : shift(d) ? '' : 'rest'}"${h ? ` title="${esc(h.name)}"` : ''}><small>${weekday(d).slice(0, 2)}</small>${Number(d.slice(8))}</th>`; }).join('')}<th scope="col" role="columnheader" class="sum">Total</th><th scope="col" role="columnheader" class="sum">Overtime</th></tr></thead>
+  <tbody role="rowgroup">${rows.map((r, i) => `<tr role="row" class="${dim(r.m.id).trim()}"><th scope="row" role="rowheader">${person(r.m)}</th>${r.cells.map((c, j) => cell(r, c, i, j)).join('')}<td role="cell" class="sum">${r.all ? `<b>${hours(r.all)}</b>` : '–'}</td><td role="cell" class="sum ot">${r.over ? `<b>${hours(r.over)}</b>` : '–'}</td></tr>`).join('')}</tbody></table>`;
+  return `<section class="chart c-week"><div class="ctop"><h3>Planned hours</h3>${nav}</div><p class="say">${say}${allWork()}</p>${table}
+  <p class="key"><span><i class="w-plan"></i>Working hours, ${hours(cap)} ${name}</span><span><i class="w-over"></i>Overtime</span></p></section>`;
+}
+/* 6. Ai rảnh trong 3 tuần tới */
 const step = (n) => Math.min(4, n);
 function busyChart({ days, rows }) {
   const title = `Who is free in the next ${Math.ceil(days.length / 5)} weeks`;
@@ -76,7 +115,7 @@ function busyChart({ days, rows }) {
   <tbody>${rows.map((r, i) => `<tr class="${dim(r.m.id).trim()}"><th scope="row">${who(r.m, 'busy')}</th>${r.cells.map((c, j) => `<td class="${starts.has(days[j]) ? 'wk' : ''}"><i class="h${step(c.length)}" style="--i:${i + j}"${tip(c.length ? count(c.length, 'task') : 'Free', `${r.m.name}, ${weekday(days[j])} ${dm(days[j])}`, ...c.slice(0, 5).map((t) => `– ${t.title}`), c.length > 5 ? `and ${c.length - 5} more` : '')}><span class="sr">${c.length}</span></i></td>`).join('')}</tr>`).join('')}</tbody></table>
   <p class="key scale"><span>Free</span>${[0, 1, 2, 3, 4].map((n) => `<i class="h${n}"></i>`).join('')}<span>4+ tasks a day</span></p>`);
 }
-/* 5. Hạn: đã trễ và sắp tới */
+/* 7. Hạn: đã trễ và sắp tới */
 const ROWS = 7;
 function dueChart(list) {
   const late = list.filter((x) => x.n < 0), soon = list.length - late.length, shown = list.slice(0, ROWS); if (!list.length) return panel('due', `Overdue and due soon${only()}`, '', none('Nothing is due in the next 7 days'));
@@ -87,7 +126,7 @@ function dueChart(list) {
   return panel('due', `Overdue and due soon${only()}`, say, `<ul class="bars due" style="--z:${((left / all) * 100).toFixed(2)}"><li class="zero" aria-hidden="true"><span></span><div class="track"><u><small>Today</small></u></div></li>${shown.map(row).join('')}</ul>
   <p class="key">${late.length ? '<span><i class="late"></i>Days late</span>' : ''}<span><i class="soon"></i>Days left</span>${list.length > ROWS ? `<span>${list.length - ROWS} more on Kanban</span>` : ''}</p>`);
 }
-/* 6. Ai chưa cập nhật */
+/* 8. Ai chưa cập nhật */
 function habitChart({ days, rows }) {
   if (!rows.length) return panel('habit', 'Daily updates', '', none('No members yet', 'users'));
   const now = today(), live = days.at(-1) === now, miss = live ? rows.filter((r) => r.cells.at(-1).state === 'no').map((r) => esc(short(r.m))) : [];
@@ -98,28 +137,33 @@ function habitChart({ days, rows }) {
 }
 const three = (n) => (n > 2 ? 4 : n); // bảng tóm tắt chỉ cần 3 mức, đủ đậm để đọc được số bên trong
 /* Summary: cả nhóm trong một bảng, mỗi người một dòng. Bên trên là % chung và trạng thái của các công việc. */
-function glance(c, n, rows, plan, today_) {
-  const total = ORDER.reduce((s, k) => s + n[k], 0), max = Math.max(1, ...rows.map((r) => r.total)), gap = c ? c.done - c.plan : 0;
+function glance(c, n, rows, plan, today_, left) {
+  const total = ORDER.reduce((s, k) => s + n[k], 0), max = Math.max(1, ...rows.map((r) => r.total)), gap = c ? c.done - c.plan : 0, long = Math.max(0, ...rows.map((r) => left(r.id).left)), all = rows.reduce((s, r) => s + (ui.member && ui.member !== r.id ? 0 : left(r.id).left), 0);
   const top = `<section class="chart sumtop"><div class="hero"><b data-count="${c?.done ?? 0}">${c?.done ?? 0}%</b><span>done, plan ${c?.plan ?? 0}%</span>${gap < -2 ? pill('t-rose', `${count(-gap, 'point')} behind plan`, 'alert') : pill('t-mint', gap > 2 ? `${count(gap, 'point')} ahead of plan` : 'On plan', 'check')}${only()}</div>
   <div class="stack whole" role="img" aria-label="${ORDER.map((k) => `${n[k]} ${nameOf(STATUSES, k)}`).join(', ')}">${ORDER.map((k) => `<i class="s-${k}" data-k="sum-${k}" style="--v:${((n[k] / (total || 1)) * 100).toFixed(2)}"${tip(count(n[k], 'task'), nameOf(STATUSES, k))}></i>`).join('')}</div>
-  <p class="key">${ORDER.map((k) => `<span><i class="s-${k}"></i>${nameOf(STATUSES, k)} <b>${n[k]}</b></span>`).join('')}</p></section>`;
-  const row = (r, i) => { const next = plan.rows.find((x) => x.m.id === r.id)?.cells ?? [], said = today_.get(r.id), id = r.id || 'none';
-    return `<tr class="${r.m ? dim(r.id).trim() : ui.member ? 'dim' : ''}"><th scope="row">${r.m ? who(r.m, 'sum') : `<span class="name">${avatar(null, true)}<span>Unassigned</span></span>`}</th>
-    <td><div class="track"${tip(count(r.total, 'open task'), ...['doing', 'blocked', 'todo'].filter((k) => r[k]).map((k) => `${r[k]} ${nameOf(STATUSES, k).toLowerCase()}`))}><div class="stack" style="--i:${i}">${['doing', 'blocked', 'todo'].map((k) => `<i class="s-${k}" data-k="load-${esc(id)}-${k}" style="--v:${((r[k] / max) * 100).toFixed(2)}"></i>`).join('')}<b>${r.total}</b></div></div></td>
-    <td class="mid">${r.late ? pill('t-rose', String(r.late), 'clock') : '<span class="muted">0</span>'}</td>
-    ${plan.days.map((d, j) => `<td class="mid ahead"><i class="h${three(next[j]?.length ?? 0)}" style="--i:${i + j}"${tip(next[j]?.length ? count(next[j].length, 'task') : 'Free', `${r.m?.name ?? 'Unassigned'}, ${weekday(d)} ${dm(d)}`, ...(next[j] ?? []).slice(0, 5).map((t) => `– ${t.title}`))}>${next[j]?.length || ''}<span class="sr">${next[j]?.length ? '' : 'Free'}</span></i></td>`).join('')}
-    <td class="mid">${said === 'yes' ? pill('t-mint', 'Yes', 'check') : said === 'no' ? pill('t-slate', 'Not yet', 'clock') : '<span class="muted">–</span>'}</td></tr>`; };
-  return `${top}<section class="chart sumteam"><h3>Team at a glance</h3><div class="wideonly"><table><thead><tr><th scope="col">Person</th><th scope="col">Open tasks</th><th scope="col" class="mid">Overdue</th>${plan.days.map((d) => `<th scope="col" class="mid ahead${d === today() ? ' now' : ''}"><small>${weekday(d)}</small>${dm(d)}</th>`).join('')}<th scope="col" class="mid">Updated today</th></tr></thead><tbody>${rows.map(row).join('')}</tbody></table></div>
-  <p class="key">${['doing', 'blocked', 'todo'].map((k) => `<span><i class="s-${k}"></i>${nameOf(STATUSES, k)}</span>`).join('')}<span class="scale">Tasks a day ${[1, 2, 3].map((x) => `<i class="h${three(x)}">${x}${x > 2 ? '+' : ''}</i>`).join('')}</span>${tagNow() ? '<span>The day columns count all tasks.</span>' : ''}</p></section>`;
+  <p class="key">${ORDER.map((k) => `<span><i class="s-${k}"></i>${nameOf(STATUSES, k)} <b>${n[k]}</b></span>`).join('')}${all ? `<span>${icon('clock')}Hours left <b>${hours(all)}</b></span>` : ''}</p></section>`;
+  const row = (r, i) => { const next = plan.rows.find((x) => x.m.id === r.id)?.cells ?? [], said = today_.get(r.id), id = r.id || 'none', x = left(r.id);
+    return `<tr role="row" class="${r.m ? dim(r.id).trim() : ui.member ? 'dim' : ''}"><th scope="row" role="rowheader">${r.m ? who(r.m, 'sum') : `<span class="name">${avatar(null, true)}<span>Unassigned</span></span>`}</th>
+    <td role="cell"><div class="track"${tip(count(r.total, 'open task'), ...STATES.filter((k) => r[k]).map((k) => `${r[k]} ${nameOf(STATUSES, k).toLowerCase()}`))}><div class="stack" style="--i:${i}">${STATES.map((k) => `<i class="s-${k}" data-k="load-${esc(id)}-${k}" style="--v:${((r[k] / max) * 100).toFixed(2)}"></i>`).join('')}<b>${r.total}</b></div></div></td>
+    ${long ? `<td role="cell" class="hrs"><div class="track"${tip(`${hours(x.left)} left`, ...howFar(x), x.blank ? `${count(x.blank, 'task')} without a time` : '')}><div class="stack" style="--i:${i}"><i class="w-plan" data-k="hours-${esc(id)}-plan" style="--v:${((x.ahead / long) * 100).toFixed(2)}"></i><i class="w-rest" data-k="hours-${esc(id)}-rest" style="--v:${((x.rest / long) * 100).toFixed(2)}"></i><b>${hours(x.left)}</b></div></div></td>` : ''}
+    <td role="cell" class="mid">${r.late ? pill('t-rose', String(r.late), 'clock') : '<span class="muted">0</span>'}</td>
+    ${plan.days.map((d, j) => `<td role="cell" class="mid ahead"><i class="h${three(next[j]?.length ?? 0)}" style="--i:${i + j}"${tip(next[j]?.length ? count(next[j].length, 'task') : 'Free', `${r.m?.name ?? 'Unassigned'}, ${weekday(d)} ${dm(d)}`, ...(next[j] ?? []).slice(0, 5).map((t) => `– ${t.title}`))}>${next[j]?.length || ''}<span class="sr">${next[j]?.length ? '' : 'Free'}</span></i></td>`).join('')}
+    <td role="cell" class="mid">${said === 'yes' ? pill('t-mint', 'Yes', 'check') : said === 'no' ? pill('t-slate', 'Not yet', 'clock') : '<span class="muted">–</span>'}</td></tr>`; };
+  return `${top}<section class="chart sumteam"><h3>Team at a glance</h3><div class="wideonly"><table role="table"><thead role="rowgroup"><tr role="row"><th scope="col" role="columnheader">Person</th><th scope="col" role="columnheader">Open tasks</th>${long ? '<th scope="col" role="columnheader" class="hrs">Hours left</th>' : ''}<th scope="col" role="columnheader" class="mid">Overdue</th>${plan.days.map((d) => `<th scope="col" role="columnheader" class="mid ahead${d === today() ? ' now' : ''}"><small>${weekday(d)}</small>${dm(d)}</th>`).join('')}<th scope="col" role="columnheader" class="mid">Updated today</th></tr></thead><tbody role="rowgroup">${rows.map(row).join('')}</tbody></table></div>
+  <p class="key">${STATES.map((k) => `<span><i class="s-${k}"></i>${nameOf(STATUSES, k)}</span>`).join('')}${long ? KEY.slice(1).join('') : ''}<span class="scale">Tasks a day ${[1, 2, 3].map((x) => `<i class="h${three(x)}">${x}${x > 2 ? '+' : ''}</i>`).join('')}</span>${tagNow() ? '<span>The day columns count all tasks.</span>' : ''}</p></section>`;
 }
 const saidToday = ({ days, rows }, now) => new Map(days[0] === now ? rows.map((r) => [r.m.id, r.cells[0].state]) : []); // ngày nghỉ thì không cần báo cáo
 export function reportView() {
   const now = today(), off = holidays(), all = store.all('tasks'), mine = chosen(), ups = store.all('updates'), members = store.all('members');
   // Khối lượng việc của một người gồm cả việc nhỏ người khác giao cho họ.
   const g = tagNow(), work = expand(all), some = g ? expand(all.filter((t) => hasTag(t, g))) : work, rows = load(some, members, now), order = rows.filter((r) => r.m).map((r) => r.m); // mọi biểu đồ theo người dùng chung một thứ tự
-  const top = head(`Report, ${weekday(now)} ${dmy(now)}`, peopleGroup(), tagGroup());
-  if (isBrief()) return `${top}<div class="glance">${glance(curve(mine, ups, off, now), split(mine), rows, busy(work, order, off, now, 5), saidToday(habit(all, ups, order, off, now, 1), now))}</div>`;
-  return `${top}<div class="report" style="--rows:${Math.max(rows.length, 1)}">${planChart(curve(mine, ups, off, now))}${statusChart(mine, tagChart(ofPerson(), now))}${loadChart(rows)}${busyChart(busy(work, order, off, now, innerWidth > 600 ? 15 : 10))}${habitChart(habit(all, ups, order, off, now))}${dueChart(deadlines(some.filter((t) => !ui.member || t.memberId === ui.member), now))}</div>`;
+  // Giờ còn lại của từng người. Việc chưa giao, hoặc của người đã xóa khỏi danh sách, thì gộp vào dòng Unassigned.
+  const time = hasPlans(), sums = time ? workload(g ? all.filter((t) => hasTag(t, g)) : all, planNow().list) : new Map(), zero = { ahead: 0, rest: 0, left: 0, blank: 0 }, known = new Set(members.map((m) => m.id));
+  const lost = [...sums].filter(([id]) => !known.has(id)).reduce((a, [, x]) => Object.fromEntries(Object.keys(a).map((k) => [k, a[k] + x[k]])), zero), left = (id) => (id ? sums.get(id) : lost) ?? zero;
+  const top = head(`Report, ${weekday(now)} ${dmy(now)}`, peopleGroup(), tagGroup()), line = (...charts) => `<div class="rrow">${charts.join('')}</div>`;
+  if (isBrief()) return `${top}<div class="glance">${glance(curve(mine, ups, off, now), split(mine), rows, busy(work, order, off, now, 5), saidToday(habit(all, ups, order, off, now, 1), now), left)}</div>`;
+  const free = busyChart(busy(work, order, off, now, innerWidth > 600 ? 15 : 10)), notes = habitChart(habit(all, ups, order, off, now)), due = dueChart(deadlines(some.filter((t) => !ui.member || t.memberId === ui.member), now));
+  return `${top}<div class="report" style="--rows:${Math.max(rows.length, 1)}">${line(planChart(curve(mine, ups, off, now)), statusChart(mine, tagChart(ofPerson(), now)), loadChart(rows, left))}${time ? line(timeChart(mine, ups, now), weekChart(order, off), due) + line(free, notes) : line(due, free, notes)}</div>`;
 }
 
 /* ---------- Chuyển động ---------- */

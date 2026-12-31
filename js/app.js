@@ -12,8 +12,10 @@ import * as auth from './auth.js';
 import { gate } from './views/login.js';
 import { icon } from './icons.js';
 import * as T from './views/tasks.js';
+import { todayView, bindToday, rememberToday } from './views/today.js';
+import * as S from './views/schedule.js';
 import { matrixView, bindMatrix, toggleMark } from './views/matrix.js';
-import { reportView, bindReport, rememberReport } from './views/report.js';
+import { reportView, bindReport, rememberReport, moveWeek } from './views/report.js';
 import * as D from './views/data.js';
 import * as L from './views/library.js';
 import { openAdd } from './views/add.js';
@@ -22,6 +24,7 @@ import { updateBell, unread, popups } from './views/bell.js';
 import { openSearch, setPlaces, searchTag } from './views/search.js';
 import { pickDay, closeFloat, replace } from './pickers.js';
 import { remember } from './views/drag.js';
+import { planNow } from './hours.js';
 import { tagKey } from './tags.js';
 import { chains, dueTurn } from './repeat.js';
 import { holidays } from './holidays.js';
@@ -31,15 +34,16 @@ const team = !!cfg.supabase?.url && location.protocol !== 'file:';
 document.body.classList.toggle('locked', team);
 const view = document.getElementById('view'), side = document.getElementById('opts'), wide = matchMedia('(min-width:1241px)'), full = matchMedia('(min-width:1680px)');
 const nav = document.getElementById('nav'), conn = document.getElementById('conn'), dlg = document.getElementById('dlg');
-const VIEWS = { today: ['Today', T.todayView], kanban: ['Kanban', T.kanbanView, T.bindKanban], gantt: ['Gantt', T.ganttView, T.bindGantt], matrix: ['Eisenhower', matrixView, bindMatrix], report: ['Report', reportView, bindReport], library: ['Library', L.libraryView, L.bindLibrary], data: team ? ['Settings', D.teamView] : ['Data', () => D.dataView(cfg)] };
+const VIEWS = { today: ['Today | Schedule', todayView, bindToday], kanban: ['Kanban', T.kanbanView, T.bindKanban], gantt: ['Gantt', T.ganttView, T.bindGantt], matrix: ['Eisenhower', matrixView, bindMatrix], report: ['Report', reportView, bindReport], library: ['Library', L.libraryView, L.bindLibrary], data: team ? ['Settings', D.teamView] : ['Data', () => D.dataView(cfg)] };
+const NAV = { today: 'Today<span class="and"><i> | </i>Schedule</span>' }; // chỗ hẹp thì xuống dòng, điện thoại chỉ còn chữ Today
 const NAV_TONE = { today: 'butter', kanban: 'blue', gantt: 'lilac', matrix: 'rose', report: 'mint', library: 'peach' };
-nav.innerHTML = Object.entries(NAV_TONE).map(([k, tone]) => `<a href="#${k}"><span class="tile t-${tone}">${icon(k)}</span>${VIEWS[k][0]}</a>`).join('') + '<i class="glider" hidden></i>';
+nav.innerHTML = Object.entries(NAV_TONE).map(([k, tone]) => `<a href="#${k}"><span class="tile t-${tone}">${icon(k)}</span><span class="lbl">${NAV[k] ?? VIEWS[k][0]}</span></a>`).join('') + '<i class="glider" hidden></i>';
 const glider = nav.querySelector('.glider'), todayLink = nav.querySelector('a'), docsLink = nav.querySelector('[href="#library"]'), create = document.getElementById('new');
 create.querySelector('span').innerHTML = icon('plus'); create.onclick = () => T.newTask();
 const seek = document.getElementById('seek'), bell = document.getElementById('bell'); seek.innerHTML = icon('search'); seek.onclick = openSearch;
 conn.querySelector('.tile').innerHTML = icon(team ? 'users' : 'data'); conn.querySelector('b').textContent = VIEWS.data[0];
 // Khung tìm kiếm cũng mở được các màn hình theo tên hoặc theo từ hay dùng.
-const ALSO = { today: 'daily progress updates', kanban: 'board status', gantt: 'schedule timeline', matrix: 'matrix priority important', report: 'charts workload', library: 'documents files', data: 'data account members holidays backup project merge rename tags' };
+const ALSO = { today: 'daily progress updates plan calendar hours time overtime', kanban: 'board status', gantt: 'schedule timeline', matrix: 'matrix priority important', report: 'charts workload', library: 'documents files', data: 'data account members working hours overtime holidays backup project merge rename tags' };
 setPlaces(() => [...Object.keys(VIEWS).map((k) => ({ title: VIEWS[k][0], icon: k !== 'data' ? k : team ? 'users' : 'data', tone: `t-${NAV_TONE[k] ?? 'slate'}`, hash: `#${k}`, also: ALSO[k] })), ...(canCreate() ? [{ title: 'New task', note: 'Open the form', icon: 'plus', tone: 't-lilac', also: 'add create', run: () => T.newTask() }] : []), ...(bell.hidden ? [] : [{ title: 'Notifications', note: 'Open the list', icon: 'bell', tone: 't-lilac', also: 'bell', run: () => bell.click() }])]);
 const mark = (a, on) => { if (on) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current'); };
 let busy = false, pending = false, shown = null;
@@ -52,7 +56,7 @@ function render() {
   pending = false;
   const key = current(), [, draw, bind] = VIEWS[key], same = key === shown; T.ui.tab = key;
   const at = document.activeElement, focus = same && (view.contains(at) || side.contains(at)) ? at.id : '', typed = focus && at.type === 'search' ? [at.value, at.selectionStart] : null, down = side.scrollTop;
-  const settle = !same ? null : key === 'report' ? rememberReport(view) : key === 'library' ? L.rememberLibrary(view) : ['kanban', 'today', 'matrix'].includes(key) ? remember(view, key === 'matrix') : null;
+  const settle = !same ? null : key === 'report' ? rememberReport(view) : key === 'library' ? L.rememberLibrary(view) : key === 'today' ? rememberToday(view) : ['kanban', 'matrix'].includes(key) ? remember(view, key === 'matrix') : null;
   const inner = ['#gantt', '.board', '.scroll', ...[...view.querySelectorAll('[data-keep]')].map((e) => `[data-keep=${e.dataset.keep}]`)].map((s) => [s, same ? view.querySelector(s) : null]).map(([s, el]) => [s, el?.scrollLeft, el?.scrollTop]);
   // Mỗi lần vẽ dùng một khung mới để các sự kiện cũ không cộng dồn.
   const box = document.createElement('div'); box.className = `v-${key}${T.isBrief() ? ' brief' : ''}`; box.innerHTML = draw();
@@ -109,6 +113,12 @@ async function openFolder(handle) {
 }
 
 const goDay = (day) => { T.ui.day = day; render(); };
+// Sang tab Today | Schedule từ nơi khác. slot: mở một khối giờ đã có; task: xếp giờ cho một công việc; day và who: xem lịch của người đó trong ngày đó.
+T.planner.open = ({ slot, task, day, who }) => {
+  const b = slot && planNow().list.find((x) => x.id === slot), one = b?.who ?? who ?? store.get('tasks', task)?.memberId; closeFloat();
+  T.ui.day = b?.day ?? day ?? (current() === 'today' ? T.ui.day : today()); if (one && T.ui.member && T.ui.member !== one) T.ui.member = one;
+  S.needPlan(); if (current() !== 'today') location.hash = '#today'; render(); if (b) S.showSlot(b.id); else if (task) S.planTask(task, '');
+};
 // Mở danh sách việc nhỏ của một công việc: phần vừa mở trượt xuống, không chạy lại ở những lần vẽ sau.
 function unfold(id) {
   const on = showSubs(id); render(); if (!on || calm()) return;
@@ -120,11 +130,13 @@ const actions = {
   level: (d) => D.setLevel(d.id, d.n), task: (d) => T.editTask(d.id), update: (d) => T.dailyUpdate(d.id),
   day: (d) => goDay(addDays(T.ui.day, Number(d.n))), goday: (d) => goDay(d.n), now: () => (current() === 'gantt' ? T.scrollToToday(view, calm() ? 'instant' : 'smooth') : goDay(today())),
   pickday: (_, b) => { setBusy(true); pickDay(b, T.ui.day, (day) => { T.ui.day = day; pending = true; }, () => setBusy(false)); },
+  pane: (d) => { S.setPane(d.n); shown = null; render(); document.getElementById(`pane-${d.n}`)?.focus({ preventScroll: true }); }, 'plan-edit': (d, b) => S.editSlot(d.id, b), 'plan-task': (d, b) => S.planTask(d.id, d.n, b), 'plan-new': (d) => S.newSlot(d.id), 'plan-copy': (d) => S.copyPlan(d.id), 'plan-day': (d) => T.planner.open({ day: d.n, who: d.id }),
+  'ends-more': () => { S.moreEnds(); render(); },
   search: openSearch, add: (_, b) => openAdd(b), subs: (d) => unfold(d.id),
   doc: (d) => L.pickDoc(d.id), 'doc-go': (d) => L.goDoc(d.id), 'doc-fold': (d) => L.foldDoc(d.id), 'doc-all': (d) => L.foldAll(!!d.n), 'doc-zoom': (d) => L.zoomDoc(Number(d.n)), 'doc-edit': (d) => L.editDoc(d.id), 'doc-close': () => L.closeDoc(),
   'doc-decide': (d, b) => { b.parentElement.querySelectorAll('button').forEach((x) => { x.disabled = true; }); return L.decideDocs(d.items, !!d.n); },
   who: (d) => { T.ui.member = d.id; render(); }, focus: (d) => { T.ui.member = T.ui.member === d.id ? '' : d.id; render(); }, mark: (d) => toggleMark(d.id, d.n), everyone: () => { T.ui.everyone = !T.ui.everyone; render(); },
-  tag: (d) => searchTag(d.n), tags: () => { T.ui.tags = !T.ui.tags; render(); }, 'by-tag': (d) => { T.ui.tag = tagKey(T.ui.tag) === tagKey(d.n) ? '' : d.n; render(); },
+  tag: (d) => searchTag(d.n), tags: () => { T.ui.tags = !T.ui.tags; render(); }, times: () => { T.ui.times = !T.ui.times; render(); }, 'rep-week': (d) => { moveWeek(Number(d.n)); render(); }, 'by-tag': (d) => { T.ui.tag = tagKey(T.ui.tag) === tagKey(d.n) ? '' : d.n; render(); },
   holiday: (d) => D.editHoliday(d.id), 'holidays-vn': (d) => D.addVietnam(d.n), zoom: (d) => { T.ui.zoom = d.n; shown = null; render(); document.getElementById(`opt-z-${d.n}`)?.focus({ preventScroll: true }); },
   account: (d) => D.editAccount(d.id), approve: (d) => D.approve(d.id), 'send-code': (d) => D.sendCode(d.id), password: () => D.changePassword(), signout: async () => { await auth.signOut(); location.reload(); },
   'pick-tag': (d) => D.pickTag(d.n), 'tag-same': (d) => D.pickTags(JSON.parse(d.n)), 'tag-clear': () => D.pickTags([]), 'merge-tags': () => D.editTags(),
@@ -146,14 +158,15 @@ const changes = {
   brief: (_, __, el) => { T.setBrief(el.checked); setTimeout(() => { if (['report', 'library', 'gantt'].includes(current())) shown = null; render(); document.getElementById('brief')?.focus({ preventScroll: true }); }, calm() ? 0 : 200); },
   'auto-approve': (_, __, el) => D.setAutoApprove(el.checked), status: (v, d) => T.setStatus(d.id, v), me: (v) => { setMe(v); render(); },
   'mine-first': (_, __, el) => { T.setMineFirst(el.checked); toast(el.checked ? 'Every tab now opens with your tasks' : 'Every tab now opens with Everyone'); },
+  hours: (_, d, el) => setTimeout(() => D.setHours(Number(d.n), d.id, el), d.id === 'on' && !calm() ? 200 : 0),
   link: (v) => { const p = parseShareLink(v); D.ui.link = p.ok ? p.url : v.trim(); D.saveLink(p.ok ? p.url : ''); render(); },
 };
 for (const root of [view, side]) root.addEventListener('click', (e) => { const b = e.target.closest('[data-act]'); if (b && !b.disabled) actions[b.dataset.act]?.(b.dataset, b); });
 view.addEventListener('change', (e) => { const k = e.target.dataset?.change; if (k) changes[k]?.(e.target.value, e.target.dataset, e.target); });
 // Bấm menu Today thì luôn về ngày hôm nay. Đổi cỡ màn hình thì đặt lại chỗ của các lựa chọn.
 todayLink.addEventListener('click', () => { T.ui.day = today(); if (current() === 'today') render(); });
-for (const q of [wide, full]) q.addEventListener('change', render);
-addEventListener('hashchange', () => { render(); if (team && store.adapter && current() === 'data') D.loadAccounts().then(render, () => {}); });
+for (const q of [wide, full, S.roomy]) q.addEventListener('change', render);
+addEventListener('hashchange', () => { if (current() !== shown) render(); if (team && store.adapter && current() === 'data') D.loadAccounts().then(render, () => {}); });
 store.addEventListener('change', render); store.addEventListener('sync', () => header());
 
 // Tự tải thay đổi của người khác khi app đang mở.
@@ -171,6 +184,7 @@ async function sync() {
   // App mở qua đêm: đang xem hôm nay thì sang ngày mới vẫn là hôm nay.
   if (today() !== opened) { if (T.ui.day === opened) T.ui.day = today(); opened = today(); render(); dayCheck(); }
   if (store.adapter?.kind === 'demo') makeRepeats();
+  if (store.adapter && current() === 'today' && S.moveNow()) render(); // một khối giờ vừa bắt đầu hoặc vừa hết
   // Tab đang ẩn thì nghỉ. Riêng khi bật thông báo nổi thì vẫn hỏi mỗi phút một lần.
   if (busy || !store.adapter || store.adapter.kind === 'demo' || (document.hidden && !(popups() && Date.now() - store.lastSync > 55e3))) return;
   try { if (team) await checkAccount(); await store.refresh(); await makeRepeats(); } catch (e) { header(e); }

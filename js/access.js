@@ -17,7 +17,10 @@ export const canRename = () => isManager() || access.schema >= 5;
 export const hasTags = canRename;
 // Bản 6 thêm việc lặp lại và gộp thẻ. Cả hai cần hàm ở máy chủ, nên bản cũ thì ẩn với mọi người.
 export const hasRepeat = () => !access.email || access.schema >= 6;
-export const oldDatabase = () => isAdmin() && !!access.email && !(access.schema >= 6);
+// Bản 7 thêm lịch trong ngày (plans) và giờ cần cho mỗi việc (need). Ai cũng xem được lịch của mọi người, Member chỉ xếp lịch của mình.
+export const hasPlans = () => !access.email || access.schema >= 7;
+export const canPlan = (who) => hasPlans() && !!who && (isManager() || access.memberId === who);
+export const oldDatabase = () => isAdmin() && !!access.email && !(access.schema >= 7);
 export const canUpdate = (task) => isManager() || (!!access.memberId && task?.memberId === access.memberId);
 // Người giữ một việc nhỏ đánh dấu xong được, dù công việc là của người khác.
 export const canTick = (task, sub) => canUpdate(task) || (!!access.memberId && sub.memberId === access.memberId);

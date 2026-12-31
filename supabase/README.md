@@ -90,7 +90,7 @@ Admin cũng có thể tự thêm người bằng **Add account**. Người đó 
 |---|---|---|---|
 | Duyệt, thêm, khóa, đổi quyền tài khoản | ✔ | | |
 | Tạo việc mới | ✔ | ✔ | ✔ |
-| Sửa tên việc, Priority, Important, thẻ, trạng thái, lý do Blocked, ghi chú, link | tất cả | tất cả | việc của mình |
+| Sửa tên việc, Time needed, Priority, Important, thẻ, trạng thái, lý do Blocked, ghi chú, link | tất cả | tất cả | việc của mình |
 | Đặt, sửa, dừng lặp lại (Repeat) | tất cả | tất cả | việc của mình |
 | Gộp, đổi tên, bỏ thẻ trên mọi việc | ✔ | ✔ | |
 | Đổi ngày bắt đầu, Due date (CP); xóa việc | ✔ | ✔ | gửi yêu cầu, Admin hoặc Supervisor duyệt |
@@ -100,13 +100,14 @@ Admin cũng có thể tự thêm người bằng **Add account**. Người đó 
 | Library: thêm nhánh, sửa, chuyển, xóa | ✔ | ✔ | gửi đề xuất, Supervisor hoặc Admin duyệt |
 | Duyệt yêu cầu | ✔ | ✔ | chỉ việc được giao cho mình |
 | Đổi tên và bộ phận (Role or department) của chính mình | ✔ | ✔ | ✔ |
-| Tên dự án, danh sách thành viên, ngày nghỉ lễ | ✔ | ✔ | |
+| Tên dự án, danh sách thành viên, giờ làm việc, ngày nghỉ lễ | ✔ | ✔ | |
 | Cập nhật tiến độ và báo cáo ngày | tất cả | tất cả | việc của mình |
+| Xếp giờ trong lịch (Schedule) | tất cả | tất cả | lịch của mình, với việc hoặc việc nhỏ được giao cho mình |
 | Xem | tất cả | tất cả | tất cả |
 
 Đổi quyền: **Settings > Accounts**, bấm Member, Supervisor hoặc Admin ngay trên dòng của người đó. Admin không tự hạ quyền mình được.
 
-Yêu cầu chờ duyệt hiện ở đầu màn hình **Today** (đề xuất tài liệu thì ở **Library**), kèm số trên menu. Người duyệt cũng nhận thông báo ở chuông trong app. App không gửi email khi có yêu cầu mới.
+Yêu cầu chờ duyệt hiện ở đầu tab **Today | Schedule** (đề xuất tài liệu thì ở **Library**), kèm số trên menu. Người duyệt cũng nhận thông báo ở chuông trong app. App không gửi email khi có yêu cầu mới.
 
 Thông báo do cơ sở dữ liệu tạo và mỗi người chỉ đọc được của mình. Việc quá hạn được kiểm tra mỗi ngày một lần, khi Supervisor hoặc Admin đầu tiên trong ngày mở app.
 

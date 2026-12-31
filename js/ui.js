@@ -2,14 +2,19 @@ import { esc, num, clamp, splitLinks, safeLink, dm, newId, today, bare, callName
 import { store } from './store.js';
 import { icon } from './icons.js';
 import { canCreate, isManager, hasNew } from './access.js';
-import { closeFloat, suggest, dateRange, linkBoxes, tagBoxes, fileBox, progressBar, blockedSwitch, personPick, duo, subRows, tickRows, repeatBox } from './pickers.js';
+import { closeFloat, suggest, dateRange, linkBoxes, tagBoxes, fileBox, progressBar, blockedSwitch, personPick, duo, subRows, tickRows, repeatBox, needBox } from './pickers.js';
 import { EVERY, DAYS } from './repeat.js';
 import { subsOf, newSub } from './model.js';
 import { tagsOf, tagTone } from './tags.js';
 
 const $ = (id) => document.getElementById(id);
 let toastTimer;
-export function toast(text) { const t = $('toast'); t.textContent = text; t.className = 'on'; clearTimeout(toastTimer); toastTimer = setTimeout(() => { t.className = ''; }, 3500); }
+// undo: việc cần làm khi bấm nút Undo trong câu báo. Có nút thì câu báo ở lại lâu hơn, và không tắt khi đang chỉ vào.
+export function toast(text, undo) {
+  const t = $('toast'), hide = () => { if (undo && t.matches(':hover,:focus-within')) toastTimer = setTimeout(hide, 1500); else t.className = ''; };
+  t.textContent = text; if (undo) { const b = document.createElement('button'); b.type = 'button'; b.textContent = 'Undo'; b.onclick = () => { t.className = ''; undo(); }; t.append(b); }
+  t.className = undo ? 'on has' : 'on'; clearTimeout(toastTimer); toastTimer = setTimeout(hide, undo ? 7000 : 3500);
+}
 export const options = (list, cur) => list.map(([v, l]) => `<option value="${esc(v)}"${String(v) === String(cur ?? '') ? ' selected' : ''}>${esc(l)}</option>`).join('');
 export const people = (blank = 'Unassigned') => [['', blank], ...store.all('members').sort((a, b) => a.name.localeCompare(b.name, 'vi')).map((m) => [m.id, m.name])];
 
@@ -67,6 +72,8 @@ const KIT = {
     <div class="ondays" data-for="week" role="group" aria-label="Days of the week">${DAYS.map((l, i) => `<label><input type="checkbox" value="${i + 1}"><span>${l}</span></label>`).join('')}</div>
     <div class="reprow"><label data-for="month"><span>On day</span><select id="f-onday">${Array.from({ length: 31 }, (_, i) => `<option value="${i + 1}">${i + 1}</option>`).join('')}</select></label><label><span>Due</span><select id="f-len"></select></label><label class="check"><input type="checkbox" id="f-work"><span></span></label></div>
     <p class="nexts" role="status"></p></div></div></div>`, repeatBox],
+  // Thời gian cần để làm xong, tính bằng phút. Trống là chưa ghi.
+  need: [(f) => `<div class="fld needbox" role="group" aria-labelledby="l-${f.name}"><span class="lab" id="l-${f.name}">${esc(f.label)}</span><input type="hidden" name="${f.name}" value="${num(f.value) || ''}"><div class="lens"></div></div>`, needBox],
   duo: [(f) => wrap(f, `<div class="duo t-${f.tone}">${f.options.map(([v, l], i) => `<label><input type="radio" name="${f.name}" value="${v}"${v === f.value ? ' checked' : ''}><span>${i ? icon(f.icon) : ''}${esc(l)}</span></label>`).join('')}</div>`, '', ` role="radiogroup" aria-labelledby="l-${f.name}"`), duo],
   progress: [(f) => `<div class="fld prog"><label class="lab" for="f-${f.name}">${esc(f.label)}</label><output>${num(f.value)}%</output><div class="rail"><span><i></i></span><input type="range" id="f-${f.name}" name="${f.name}" min="0" max="100" step="5" value="${num(f.value)}"></div><div class="marks">${[0, 25, 50, 75, 100].map((v) => `<button type="button" tabindex="-1" style="--at:${v}" data-v="${v}" aria-label="Set progress to ${v}%">${v}%</button>`).join('')}</div></div>`, progressBar],
   blocked: [(f) => `<div class="fld stuckbox t-peach"><label class="sw"><input type="checkbox" role="switch" id="f-blocked" name="blocked"${f.value ? ' checked' : ''}><i aria-hidden="true"></i><span>${icon('alert')}Blocked, needs help</span></label><small hidden>A task at 100% is done, so it cannot be blocked.</small>${f.why ? `<div class="reveal"><div><label><span>What is blocking it? (optional)</span><input id="f-blocker" name="blocker" value="${esc(f.reason)}" maxlength="300" placeholder="For example: waiting for parts" autocomplete="off"></label></div></div>` : ''}</div>`, (box, f) => blockedSwitch(box, f.elements.progress)],
@@ -90,7 +97,8 @@ function field(f) {
   if (f.help) return `<div><label><span>${esc(f.label)}</span>${input.replace(' ', ` aria-describedby="h-${f.name}" `)}</label><small class="help" id="h-${f.name}">${esc(f.help)}</small></div>`;
   return `<label class="${f.half ? 'half' : ''}"><span>${esc(f.label)}</span>${input}</label>`;
 }
-export function closeDialog() { $('dlg').close(); }
+// Đóng khung nổi ngay lúc này: sự kiện close của hộp thoại tới muộn, sẽ đóng nhầm khung vừa mở sau đó.
+export function closeDialog() { const dlg = $('dlg'); dlg.onclose = null; closeFloat(); dlg.close(); }
 // Form đang mở đã có gì chưa lưu thì nhắc ngay trong form, để mở khung khác không làm mất chữ đang gõ.
 let blank = '';
 const filled = () => { const f = $('dlg').querySelector('form'); return `${new URLSearchParams(new FormData(f))} ${[...f.querySelectorAll('.entry')].map((x) => x.value.trim())}`; };
@@ -107,7 +115,7 @@ export function form({ title, fields, onSave, onDelete, saveLabel = 'Save', done
     <footer>${onDelete ? `<button type="button" class="danger" data-del>${esc(del[0])}</button>` : ''}<button type="button" data-close>${onSave ? esc(cancel) : 'Close'}</button>${onSave ? `<button class="primary">${esc(saveLabel)}</button>` : ''}</footer></form>`;
   const f = dlg.querySelector('form'), err = f.querySelector('.err');
   fields.forEach((x) => { if (x.names) suggest(f.elements[x.name], x.names); });
-  for (const [type, cls] of [['person', '.whos'], ['dates', '.dates'], ['duo', '.duo'], ['progress', '.prog'], ['blocked', '.stuckbox'], ['repeat', '.again'], ['links', '.linkbox'], ['tags', '.tagbox'], ['subs', '.subbox'], ['ticks', '.tickbox']]) f.querySelectorAll(cls).forEach((box) => KIT[type][1](box, f, fields.find((x) => x.type === type)));
+  for (const [type, cls] of [['person', '.whos'], ['dates', '.dates'], ['duo', '.duo'], ['progress', '.prog'], ['blocked', '.stuckbox'], ['repeat', '.again'], ['need', '.needbox'], ['links', '.linkbox'], ['tags', '.tagbox'], ['subs', '.subbox'], ['ticks', '.tickbox']]) f.querySelectorAll(cls).forEach((box) => KIT[type][1](box, f, fields.find((x) => x.type === type)));
   const run = async (fn, done, then) => {
     err.textContent = ''; const btns = [...f.querySelectorAll('footer button')]; btns.forEach((b) => { b.disabled = true; });
     try { await fn(); dlg.close(); if (done) toast(done); then?.(); } catch (e) {

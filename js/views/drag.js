@@ -1,6 +1,6 @@
 // Kéo thả thẻ Kanban và Eisenhower bằng chuột: thẻ nhấc lên theo con trỏ, các thẻ khác trượt ra nhường chỗ, tự cuộn mượt khi kéo gần mép.
 // Trên màn hình cảm ứng dùng ô trạng thái ở cuối thẻ, để không vướng thao tác vuốt.
-const EASE = 'cubic-bezier(.2,.8,.2,1)';
+export const EASE = 'cubic-bezier(.2,.8,.2,1)';
 const calm = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
 const slide = (el, dx, dy) => { if (!calm() && (Math.abs(dx) > 1 || Math.abs(dy) > 1)) el.animate([{ transform: `translate(${dx}px,${dy}px)` }, { transform: 'none' }], { duration: 240, easing: EASE }); };
 
@@ -38,22 +38,25 @@ function flyTo(card, from, to) {
 }
 
 const EDGE = 96, SPEED = 1100; // vùng mép bắt đầu cuộn (px) và tốc độ tối đa (px mỗi giây)
-const pull = (p, from, to) => { const k = p < from + EDGE ? (p - from - EDGE) / EDGE : p > to - EDGE ? (p - to + EDGE) / EDGE : 0; const c = Math.max(-1, Math.min(1, k)); return c * Math.abs(c); };
+export const pull = (p, from, to, edge = EDGE) => { const k = p < from + edge ? (p - from - edge) / edge : p > to - edge ? (p - to + edge) / edge : 0; const c = Math.max(-1, Math.min(1, k)); return c * Math.abs(c); };
+
+// Một lần kéo: đi quá 6 px mới tính là kéo, nên bấm vẫn là bấm. begin(): bắt đầu kéo, trả về { to(x, y), end(giữ) }. Esc hoặc rời cửa sổ thì hủy.
+export function session(e, begin) {
+  const stop = new AbortController(), on = (type, fn) => addEventListener(type, fn, { signal: stop.signal }); let drag = null;
+  const finish = (keep) => { stop.abort(); drag?.end(keep); };
+  on('pointermove', (ev) => {
+    if (ev.pointerId !== e.pointerId) return;
+    if (!drag) { if (Math.hypot(ev.clientX - e.clientX, ev.clientY - e.clientY) < 6) return; drag = begin(); try { document.documentElement.setPointerCapture(e.pointerId); } catch { /* chuột đã nhả */ } }
+    drag.to(ev.clientX, ev.clientY);
+  });
+  on('pointerup', () => finish(true)); on('pointercancel', () => finish(false)); on('blur', () => finish(false));
+  on('keydown', (ev) => { if (ev.key === 'Escape' && drag) { ev.preventDefault(); finish(false); } });
+}
 
 export function dragCards(root, { setBusy, onMove }) {
   root.addEventListener('pointerdown', (e) => {
     const card = e.target.closest('.card[data-move]');
-    if (!card || e.button || e.pointerType === 'touch' || e.target.closest('a,select')) return;
-    const x0 = e.clientX, y0 = e.clientY, stop = new AbortController(), on = (type, fn, o = {}) => addEventListener(type, fn, { signal: stop.signal, ...o });
-    let drag = null;
-    const finish = (keep) => { stop.abort(); drag?.end(keep); };
-    on('pointermove', (ev) => {
-      if (ev.pointerId !== e.pointerId) return;
-      if (!drag) { if (Math.hypot(ev.clientX - x0, ev.clientY - y0) < 6) return; drag = lift(root, card, x0, y0, { setBusy, onMove }); try { document.documentElement.setPointerCapture(e.pointerId); } catch { /* chuột đã nhả */ } }
-      drag.to(ev.clientX, ev.clientY);
-    });
-    on('pointerup', () => finish(true)); on('pointercancel', () => finish(false)); on('blur', () => finish(false));
-    on('keydown', (ev) => { if (ev.key === 'Escape' && drag) { ev.preventDefault(); finish(false); } });
+    if (card && !e.button && e.pointerType !== 'touch' && !e.target.closest('a,select')) session(e, () => lift(root, card, e.clientX, e.clientY, { setBusy, onMove }));
   });
 }
 

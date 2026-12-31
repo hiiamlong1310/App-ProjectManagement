@@ -2,13 +2,13 @@ import { checkTag } from './common.js';
 import { sampleData } from '../sample.js';
 import { answerAsk, answerDoc } from '../model.js';
 
-const KEY = 'pm-demo-v4';
+const KEY = 'pm-demo-v5';
 // Dữ liệu mẫu, chỉ nằm trong trình duyệt này.
 export class DemoAdapter {
   kind = 'demo';
   label = 'Sample data';
   constructor() {
-    try { localStorage.removeItem('pm-demo-v3'); this.db = JSON.parse(localStorage.getItem(KEY)); } catch { /* trình duyệt chặn lưu */ }
+    try { localStorage.removeItem('pm-demo-v4'); this.db = JSON.parse(localStorage.getItem(KEY)); } catch { /* trình duyệt chặn lưu */ }
     if (!this.db) this.reset();
   }
   reset() { this.db = {}; for (const [c, rows] of Object.entries(sampleData())) { this.db[c] = {}; for (const r of rows) this.db[c][r.id] = { data: r, tag: 1 }; } this.#persist(); }
