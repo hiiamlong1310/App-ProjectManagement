@@ -91,6 +91,8 @@ Admin cũng có thể tự thêm người bằng **Add account**. Người đó 
 | Duyệt, thêm, khóa, đổi quyền tài khoản | ✔ | | |
 | Tạo việc mới | ✔ | ✔ | ✔ |
 | Sửa tên việc, Priority, Important, thẻ, trạng thái, lý do Blocked, ghi chú, link | tất cả | tất cả | việc của mình |
+| Đặt, sửa, dừng lặp lại (Repeat) | tất cả | tất cả | việc của mình |
+| Gộp, đổi tên, bỏ thẻ trên mọi việc | ✔ | ✔ | |
 | Đổi ngày bắt đầu, Due date (CP); xóa việc | ✔ | ✔ | gửi yêu cầu, Admin hoặc Supervisor duyệt |
 | Giao việc cho người khác | ✔ | ✔ | gửi yêu cầu, người được giao, Supervisor hoặc Admin đồng ý |
 | Thêm, sửa, xóa việc nhỏ | tất cả | tất cả | trong việc của mình; giao cho người khác thì người đó, Supervisor hoặc Admin đồng ý |
@@ -107,6 +109,8 @@ Admin cũng có thể tự thêm người bằng **Add account**. Người đó 
 Yêu cầu chờ duyệt hiện ở đầu màn hình **Today** (đề xuất tài liệu thì ở **Library**), kèm số trên menu. Người duyệt cũng nhận thông báo ở chuông trong app. App không gửi email khi có yêu cầu mới.
 
 Thông báo do cơ sở dữ liệu tạo và mỗi người chỉ đọc được của mình. Việc quá hạn được kiểm tra mỗi ngày một lần, khi Supervisor hoặc Admin đầu tiên trong ngày mở app.
+
+Việc lặp lại do cơ sở dữ liệu tạo khi có người mở app trong ngày đó, không cần cài lịch chạy riêng.
 
 Quyền được chặn trong cơ sở dữ liệu (`schema.sql`). `js/access.js` chỉ ẩn nút trên màn hình. Đổi quy tắc thì sửa cả hai.
 

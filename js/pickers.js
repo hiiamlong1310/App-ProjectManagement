@@ -3,6 +3,7 @@ import { esc, today, addDays, dm, dmy, dates, weekday, isWeekend, parse, monday,
 import { holidays, holidayOn } from './holidays.js';
 import { icon } from './icons.js';
 import { MOST, addTags, splitTags, tagKey, tagTone } from './tags.js';
+import { newRule, setRepeat, turns, sayDay, LONGEST } from './repeat.js';
 
 /* ---------- Khung nổi: mỗi lúc chỉ mở một khung, bấm ra ngoài hoặc Esc thì đóng ---------- */
 let opened = null;
@@ -63,7 +64,7 @@ export function marked(text, q) {
 }
 
 /* ---------- Lịch dùng chung: tuần bắt đầu thứ Hai, cuối tuần và ngày lễ màu đỏ, ngày lễ có ghi chú bên dưới ---------- */
-const spoken = (d) => (d === today() ? `Today, ${dm(d)}` : d === addDays(today(), 1) ? `Tomorrow, ${dm(d)}` : `${weekday(d)}, ${d.slice(0, 4) === today().slice(0, 4) ? dm(d) : dmy(d)}`);
+export const spoken = (d) => (d === today() ? `Today, ${dm(d)}` : d === addDays(today(), 1) ? `Tomorrow, ${dm(d)}` : `${weekday(d)}, ${d.slice(0, 4) === today().slice(0, 4) ? dm(d) : dmy(d)}`);
 const shift = (month, n) => { const d = parse(`${month}-01`); d.setMonth(d.getMonth() + n); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`; };
 const quick = (list) => `<div class="jump">${list.map(([d, l]) => `<button type="button" data-pick="${d}">${l}<small>${dm(d)}</small></button>`).join('')}</div>`;
 // picked(hover): [ngày đầu, ngày cuối] để tô; choose(ngày): người dùng vừa bấm; title và extra vẽ lại mỗi lần.
@@ -99,6 +100,7 @@ export function dateRange(box) {
   const gap = Number(box.dataset.gap), ask = { start: box.dataset.first, end: box.dataset.last };
   let part = 'start';
   const show = () => { for (const k of ['start', 'end']) { boxes[k].querySelector('b').textContent = spoken(value[k].value); boxes[k].setAttribute('aria-expanded', !cal.hidden && part === k); } };
+  box.addEventListener('change', show); // ô Repeat cũng đổi được ngày hạn
   const set = (k, d) => { if (value[k].value === d) return; value[k].value = d; value[k].dispatchEvent(new Event('change', { bubbles: true })); };
   const to = calendar(cal, {
     wide: true, title: () => `Select the <b>${ask[part]}</b>`,
@@ -128,6 +130,41 @@ export function menu(anchor, rows, value, label, choose) {
   box.addEventListener('click', (e) => { const b = e.target.closest('button'); if (b) { closeFloat(); choose(b.dataset.v); } });
   box.addEventListener('keydown', (e) => { const n = { ArrowDown: 1, ArrowUp: -1 }[e.key]; if (!n) return; e.preventDefault(); const l = [...box.children]; l[(l.indexOf(document.activeElement) + n + l.length) % l.length].focus(); });
   float(anchor, box, { back: () => anchor.focus(), onClose: () => box.remove() }); (box.querySelector('[aria-checked=true]') ?? box.firstElementChild).focus();
+}
+
+/* ---------- Lặp lại: mọi mục có sẵn theo ngày đang chọn, thường chỉ cần gạt nút và chọn ngày, tuần hoặc tháng ---------- */
+// field: { value: luật đang có, task: công việc đang sửa, fresh: đang tạo việc mới }.
+export function repeatBox(box, form, field) {
+  const out = box.querySelector('[name=repeat]'), sw = form.querySelector('#f-again'), day = form.querySelector('#f-onday'), len = form.querySelector('#f-len'), work = form.querySelector('#f-work'), days = [...box.querySelectorAll('.ondays input')], note = box.querySelector('.nexts'), date = (k) => form.elements[k].value;
+  let rule = field.value ? { ...field.value } : null, own = !!rule, wasEnd = ''; // own: người dùng đã tự chọn thứ, ngày hoặc hạn, nên không đổi theo ô ngày nữa
+  const WORK = { day: 'Skip weekends and holidays', week: 'On a holiday, move to the next working day', month: 'On a day off, move to the next working day' };
+  const due = (n) => (n === 0 ? 'the same day' : n === 1 ? 'the next day' : `${n} days later`);
+  const show = () => {
+    const on = sw.checked, r = rule; box.classList.toggle('on', on); box.querySelector('.reveal').inert = !on; out.value = on ? JSON.stringify(r) : ''; if (!r) return;
+    box.querySelectorAll('[name=every]').forEach((x) => { x.checked = x.value === r.every; }); box.querySelectorAll('[data-for]').forEach((x) => { x.hidden = x.dataset.for !== r.every; });
+    days.forEach((x) => { x.checked = r.every === 'week' && r.on.includes(Number(x.value)); }); if (r.every === 'month') day.value = r.on;
+    const most = [...new Set([0, 1, 2, 3, 4, 5, 6, 7, 10, 14, 21, 30, r.len])].sort((a, b) => a - b); len.innerHTML = most.map((n) => `<option value="${n}"${n === r.len ? ' selected' : ''}>${due(n)}</option>`).join('');
+    work.checked = r.work; work.nextElementSibling.textContent = WORK[r.every];
+    const next = turns(setRepeat({ id: 'x', ...field.task, start: date('start') }, r, today()), holidays(), { n: 3 });
+    note.innerHTML = `<b>Next: ${next.map((x) => sayDay(x.start)).join(', ')}.</b> Each new task opens on its day, even if the last one is not done. All of them share one update history.`;
+  };
+  // Việc hàng ngày thì mỗi việc xong trong ngày: hạn mặc định (ngày mai) chuyển về cùng ngày. Đổi sang tuần hoặc tháng thì trả lại.
+  const fit = (every) => {
+    if (!field.fresh) return; const end = form.elements.end, set = (d) => { end.value = d; end.dispatchEvent(new Event('change', { bubbles: true })); };
+    if (every === 'day' && date('end') === addDays(date('start'), 1)) { wasEnd = date('end'); set(date('start')); } else if (every !== 'day' && wasEnd && date('end') === date('start')) { const d = wasEnd; wasEnd = ''; set(d); }
+  };
+  const pick = (every) => { if (!own) fit(every); rule = { ...newRule(every, date('start'), date('end')), ...(own && rule ? { len: rule.len, work: rule.work } : {}) }; show(); };
+  sw.addEventListener('change', () => { if (sw.checked && !rule) pick('day'); else { if (!own && sw.checked) fit(rule.every); else if (!sw.checked && !own) fit(''); show(); } });
+  box.addEventListener('change', (e) => {
+    e.stopPropagation(); const x = e.target;
+    if (x.name === 'every') pick(x.value);
+    else if (x === day) { own = true; rule = { ...rule, on: Number(day.value) }; show(); }
+    else if (x === len) { own = true; rule = { ...rule, len: Math.min(LONGEST, Number(len.value)) }; show(); }
+    else if (x === work) { rule = { ...rule, work: work.checked }; show(); }
+    else { const on = days.filter((d) => d.checked).map((d) => Number(d.value)); if (on.length) { own = true; rule = { ...rule, on }; } show(); } // phải còn ít nhất một thứ
+  });
+  form.addEventListener('change', (e) => { if (['start', 'end'].includes(e.target.name) && rule) { if (!own) rule = { ...newRule(rule.every, date('start'), date('end')), work: rule.work }; show(); } });
+  show();
 }
 
 /* ---------- Link: mỗi link một ô riêng, dán xong thì rút gọn thành loại file ---------- */

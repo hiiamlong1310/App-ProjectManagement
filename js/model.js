@@ -1,5 +1,5 @@
 // Quy tắc nghiệp vụ, tách khỏi giao diện để dễ kiểm tra.
-import { today, num, isDate } from './util.js';
+import { today, num, isDate, addDays, diffDays } from './util.js';
 
 export const STATUSES = [['todo', 'To do'], ['doing', 'In progress'], ['blocked', 'Blocked'], ['done', 'Done']];
 export const PRIORITIES = [['normal', 'Normal'], ['high', 'High']];
@@ -77,6 +77,16 @@ export function answerAsk(t, kind, ok, by, at) {
   if (kind === 'assign') return { ...next, memberId: a.to };
   return { ...next, subs: subsOf(t).map((s) => (`sub_${s.id}` === kind ? { ...s, memberId: a.to } : s)) };
 }
+// Việc của lần kế tiếp. Bản này dùng cho dữ liệu mẫu và thư mục trên máy; với Supabase là hàm repeat_task trong schema.sql, sửa thì sửa cả hai.
+//   Giữ tên, người, mức ưu tiên, thẻ, link, ghi chú và việc nhỏ. Bỏ tiến độ, lý do Blocked và yêu cầu chờ duyệt.
+export const turnId = (t, day) => `${t.series}-${day.replaceAll('-', '')}`;
+export function nextTask({ asks, answer, blocker, repeat, ...t }, { day, start, end }, isMember = () => true) {
+  const gap = diffDays(t.start, start), keep = (id) => (id && isMember(id) ? id : '');
+  return { ...t, id: turnId(t, day), start, end, memberId: keep(t.memberId), status: 'todo', progress: 0, repeat: { ...repeat, day },
+    ...(t.subs ? { subs: subsOf(t).map(({ doneBy, doneAt, ...s }) => ({ ...s, done: false, memberId: keep(s.memberId), end: isDate(s.end) ? addDays(s.end, gap) : '' })) } : {}) };
+}
+// Gộp, đổi tên hoặc bỏ thẻ (to để trống) trên một công việc. Bản của máy chủ là merge_tags.
+export function mergeTags(t, from, to) { const f = new Set(from); return { ...t, tags: [...new Set((t.tags ?? []).map((x) => (f.has(x) ? to : x)).filter(Boolean))] }; }
 export function answerDoc({ ask, ...d }, ok, by, at) {
   if (ask?.kind === (ok ? 'remove' : 'add')) return null;
   return ok ? { ...d, ...ask?.set, updatedBy: ask?.by ?? by, updatedAt: at, approvedBy: by } : d;

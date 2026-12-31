@@ -1,17 +1,18 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { parseShareLink, encodeShareUrl } from '../js/link.js';
-import { applyProgress, applyStatus, askFor, settle, levelOf, PRIORITIES, IMPORTANCE, subCount, fromSubs, tickSub, clash, takeSubs, answerAsk, answerDoc } from '../js/model.js';
+import { applyProgress, applyStatus, askFor, settle, levelOf, PRIORITIES, IMPORTANCE, subCount, fromSubs, tickSub, clash, takeSubs, answerAsk, answerDoc, nextTask, mergeTags } from '../js/model.js';
 import { GraphAdapter } from '../js/adapters/graph.js';
 import { explain, checkConfig } from '../js/auth.js';
-import { access, canUpdate, canTick, isManager, canCreate, hasExtras, hasNew, canRename, oldDatabase } from '../js/access.js';
+import { access, canUpdate, canTick, isManager, canCreate, hasExtras, hasNew, canRename, hasRepeat, oldDatabase } from '../js/access.js';
 import { splitLinks, safeLink, fileKind, plain, weekNo, isWeekend, dates, addDays, bare, callName } from '../js/util.js';
 import { vietnam, holidays, holidayOn, missingYear, saveHolidays } from '../js/holidays.js';
 import { store } from '../js/store.js';
 import { workDays, track, progressOn, curve, load, busy, deadlines, habit, expand } from '../js/stats.js';
 import { buildTree, rootsOf, branchOf, above, layout, elbow, findDocs } from '../js/tree.js';
 import { sampleData } from '../js/sample.js';
-import { splitTags, addTags, tagUse, tagStats, hasTag } from '../js/tags.js';
+import { splitTags, addTags, tagUse, tagStats, hasTag, spellings, alike } from '../js/tags.js';
+import { turns, dueTurn, setRepeat, chains, newRule, repeats, sayRule } from '../js/repeat.js';
 import { collect, query, parts, clip, wordsOf, MARKS } from '../js/search.js';
 
 const L = 'https://contoso-my.sharepoint.com/:f:/p/an/IgAbc';
@@ -110,9 +111,37 @@ test('tìm nhanh theo thẻ: gõ tên thẻ, gõ #thẻ, hoặc bấm thẻ', ()
   assert.deepEqual(ids({ text: 'safety' }), ['b', 'a']); assert.deepEqual(ids({ text: '#safety' }), ['a']); assert.deepEqual(ids({ text: '#line b' }), ['a', 'c']); assert.deepEqual(ids({ text: '#line cabinet' }), ['c']); assert.deepEqual(ids({ text: '#safty' }), ['a']);
   const r = query(items, { day, tags: ['line b'] }); assert.deepEqual(r.rows.map((x) => x.id), ['a', 'c']); assert.deepEqual(r.tags, { 'line b': 2, safety: 1 }); assert.deepEqual(ids({ tags: ['line b', 'safety'] }), ['a']); assert.equal(r.marks.done, 1);
 });
+test('gộp thẻ: tìm đủ cách viết, không để trùng, bỏ thẻ được', () => {
+  const tasks = [{ tags: ['Line A', 'Safety'] }, { tags: ['line a'] }, { tags: ['Line-A', 'line a', 'Audit'] }, { tags: ['Line B', 'Lines B'] }, {}];
+  assert.deepEqual(spellings(tasks, ['LINE A']), ['Line A', 'line a']); assert.deepEqual(alike(tagUse(tasks)).map((l) => l.map((x) => x.key).sort()), [['line a', 'line-a']], 'Line A và Line B khác nhau');
+  assert.deepEqual(alike(tagUse([{ tags: ['Audit'] }, { tags: ['audits'] }, { tags: ['Khách hàng'] }, { tags: ['Khach hang'] }])).length, 2);
+  assert.deepEqual(mergeTags(tasks[2], ['Line-A', 'line a'], 'Line A').tags, ['Line A', 'Audit']); assert.deepEqual(mergeTags(tasks[0], ['Safety'], '').tags, ['Line A']);
+});
+const REP = (repeat, start = '2026-01-05', end = start, o = {}) => ({ id: 'a', series: 'a', title: 'Check', start, end, status: 'todo', progress: 0, repeat: { len: 0, work: true, day: start, ...repeat }, ...o });
+const HOL = [{ id: 'h', name: 'Holiday', start: '2026-01-12', end: '2026-01-13' }], next = (t, n = 4) => turns(t, HOL, { n }).map((x) => x.start === x.end ? x.start : `${x.start}>${x.end}`);
+test('lặp lại: hàng ngày, hàng tuần, hàng tháng; tránh ngày nghỉ', () => {
+  assert.deepEqual(next(REP({ every: 'day' }, '2026-01-08')), ['2026-01-09', '2026-01-14', '2026-01-15', '2026-01-16']); assert.deepEqual(next(REP({ every: 'day', work: false }, '2026-01-08'), 3), ['2026-01-09', '2026-01-10', '2026-01-11']);
+  assert.deepEqual(next(REP({ every: 'week', on: [1, 5] })), ['2026-01-09', '2026-01-14', '2026-01-16', '2026-01-19'], 'thứ Hai là ngày lễ thì dời sang ngày làm việc kế tiếp'); assert.deepEqual(next(REP({ every: 'week', on: [6] }), 2), ['2026-01-10', '2026-01-17'], 'tự chọn thứ Bảy thì giữ thứ Bảy');
+  assert.deepEqual(next(REP({ every: 'month', on: 31, work: false }, '2026-01-31'), 3), ['2026-02-28', '2026-03-31', '2026-04-30']); assert.deepEqual(next(REP({ every: 'month', on: 31 }, '2026-01-30'), 2), ['2026-02-02', '2026-03-02'], 'ngày 31/1 và 28/2 là thứ Bảy: dời sang thứ Hai');
+  assert.deepEqual(next(REP({ every: 'week', on: [4], len: 1 }, '2026-01-01', '2026-01-02'), 2), ['2026-01-08>2026-01-09', '2026-01-15>2026-01-16']); assert.deepEqual(next(REP({ every: 'week', on: [5], len: 1 }, '2026-01-02', '2026-01-05'), 1), ['2026-01-09>2026-01-14'], 'hạn rơi vào ngày nghỉ thì dời');
+});
+test('lặp lại: tới ngày mới tạo, lỡ nhiều ngày chỉ tạo lần gần nhất, dừng rồi chạy tiếp', () => {
+  const t = REP({ every: 'day' }); assert.equal(dueTurn(t, '2026-01-05', []), null); assert.equal(dueTurn(t, '2026-01-06', []).start, '2026-01-06'); assert.equal(dueTurn(t, '2026-01-10', []).start, '2026-01-09', 'thứ Bảy: lần của thứ Sáu'); assert.equal(dueTurn({ ...t, repeat: undefined }, '2026-02-01', []), null);
+  const n = nextTask({ ...t, blocker: 'x', progress: 50, status: 'doing', asks: { due: {} }, memberId: 'gone', subs: [{ id: 's', title: 'S', done: true, doneBy: 'm', doneAt: 'x', memberId: 'm1', end: '2026-01-05' }] }, dueTurn(t, '2026-01-07', []), (id) => id === 'm1');
+  assert.deepEqual([n.id, n.series, n.start, n.end, n.status, n.progress, n.memberId, n.repeat.day, 'asks' in n, 'blocker' in n], ['a-20260107', 'a', '2026-01-07', '2026-01-07', 'todo', 0, '', '2026-01-07', false, false]); assert.deepEqual(n.subs, [{ id: 's', title: 'S', done: false, memberId: 'm1', end: '2026-01-07' }]);
+  const rule = newRule('week', '2026-01-07', '2026-01-09'); assert.deepEqual(rule, { every: 'week', on: [3], len: 2, work: true }); assert.equal(sayRule(rule), 'Every week on Wed'); assert.equal(sayRule({ every: 'month', on: 22 }), 'Every month on the 22nd');
+  const plain = { id: 'z', title: 'Z', start: '2026-01-07', end: '2026-01-09' }, on = setRepeat(plain, rule, '2026-01-20'); assert.deepEqual([on.series, on.repeat.day, repeats(on), repeats(plain)], ['z', '2026-01-20', true, false]); assert.equal(turns(on, [], { n: 1 })[0].start, '2026-01-21', 'không tạo cho ngày đã qua');
+  assert.equal(setRepeat(on, { ...rule }, '2026-03-01').repeat.day, '2026-01-20', 'lưu lại mà không đổi luật thì giữ nhịp cũ'); assert.equal(setRepeat(on, { ...rule, on: [1] }, '2026-03-01').repeat.day, '2026-03-01');
+  const off = setRepeat(on, null, '2026-02-01'); assert.deepEqual([off.series, off.repeat], ['z', undefined]); assert.equal(setRepeat(off, rule, '2026-04-01').series, 'z', 'bật lại thì vẫn chung một chuỗi');
+  const c = chains([{ ...t, repeat: undefined }, n, plain]); assert.deepEqual([...c.keys()], ['a']); assert.deepEqual([c.get('a').list.map((x) => x.id), c.get('a').head.id], [['a-20260107', 'a'], 'a-20260107']);
+});
+test('tìm nhanh: việc lặp lại chỉ giữ lần đã xong gần nhất', () => {
+  const items = collect({ day: '2026-01-09', tasks: [REP({}, '2026-01-05', '2026-01-05', { id: 'a', status: 'done', progress: 100, repeat: undefined }), REP({}, '2026-01-06', '2026-01-06', { id: 'b', status: 'done', progress: 100, repeat: undefined }), REP({ every: 'day' }, '2026-01-07', '2026-01-07', { id: 'c' })] });
+  assert.deepEqual(query(items, { text: 'check', day: '2026-01-09' }).rows.map((x) => x.id), ['c', 'b']);
+});
 test('cơ sở dữ liệu bản cũ: member chưa tạo được việc, admin được nhắc', () => {
-  Object.assign(access, { role: 'member', memberId: 'm1', email: 'a@b.c' }); assert.equal(canCreate(), false); access.schema = 2; assert.deepEqual([canCreate(), hasExtras()], [true, false]); access.schema = 3; assert.deepEqual([hasExtras(), hasNew()], [true, false]); access.schema = 4; assert.deepEqual([hasNew(), canRename()], [true, false]); access.schema = 5; assert.equal(canRename(), true);
-  access.role = 'admin'; assert.equal(oldDatabase(), false); access.schema = 4; assert.deepEqual([oldDatabase(), canRename()], [true, true]); access.schema = 3; assert.equal(oldDatabase(), true); delete access.schema; assert.equal(oldDatabase(), true); assert.equal(canCreate(), true); Object.assign(access, { memberId: '', email: '' }); assert.deepEqual([oldDatabase(), hasNew()], [false, true]);
+  Object.assign(access, { role: 'member', memberId: 'm1', email: 'a@b.c' }); assert.equal(canCreate(), false); access.schema = 2; assert.deepEqual([canCreate(), hasExtras()], [true, false]); access.schema = 3; assert.deepEqual([hasExtras(), hasNew()], [true, false]); access.schema = 4; assert.deepEqual([hasNew(), canRename()], [true, false]); access.schema = 5; assert.deepEqual([canRename(), hasRepeat()], [true, false]); access.schema = 6; assert.equal(hasRepeat(), true);
+  access.role = 'admin'; assert.equal(oldDatabase(), false); access.schema = 5; assert.deepEqual([oldDatabase(), hasRepeat()], [true, false]); access.schema = 4; assert.deepEqual([oldDatabase(), canRename()], [true, true]); access.schema = 3; assert.equal(oldDatabase(), true); delete access.schema; assert.equal(oldDatabase(), true); assert.equal(canCreate(), true); Object.assign(access, { memberId: '', email: '' }); assert.deepEqual([oldDatabase(), hasNew(), hasRepeat()], [false, true, true]);
 });
 test('tuần bắt đầu từ thứ Hai, số tuần theo ISO 8601', () => {
   const cases = { '2026-01-01': 1, '2026-12-27': 52, '2026-12-28': 53, '2027-01-03': 53, '2027-01-04': 1, '2027-12-31': 52, '2028-01-02': 52, '2028-01-03': 1, '2024-12-30': 1 };

@@ -1,5 +1,5 @@
 // Bộ nhớ chung của app: đọc từ nơi lưu, giữ bản sao trong bộ nhớ, báo khi có thay đổi.
-import { tickSub } from './model.js';
+import { tickSub, nextTask, mergeTags } from './model.js';
 // library: sơ đồ nhánh tài liệu. notices: thông báo của riêng người đang đăng nhập, chỉ có ở nơi lưu có hàm readNotices.
 export const COLLECTIONS = ['settings', 'members', 'tasks', 'updates', 'library', 'notices'];
 
@@ -39,8 +39,9 @@ export class Store extends EventTarget {
   get(coll, id) { return this.#data[coll].get(id)?.data; }
   tag(coll, id) { return this.#data[coll].get(id)?.tag; }
   // tag: bản mà người dùng nhìn thấy lúc mở form. Bỏ trống thì dùng bản đang có.
-  async save(coll, obj, tag = this.tag(coll, obj.id)) {
-    const data = { ...obj, updatedAt: new Date().toISOString(), updatedBy: this.me || '' };
+  // quiet: sửa hàng loạt, giữ nguyên người sửa và giờ sửa cuối, vì tab Report dùng giờ đó để vẽ tiến độ.
+  async save(coll, obj, tag = this.tag(coll, obj.id), quiet = false) {
+    const data = quiet ? obj : { ...obj, updatedAt: new Date().toISOString(), updatedBy: this.me || '' };
     this.#writes++;
     const next = await this.adapter.put(coll, data.id, data, tag);
     this.#writes++;
@@ -67,6 +68,22 @@ export class Store extends EventTarget {
   readNotices(ids) { return this.#ask((a) => a.readNotices(ids)); }
   dailyCheck(day) { return this.#ask((a) => a.dailyCheck(day)); }
   tick(id, sub, done) { return this.adapter.tick ? this.#ask((a) => a.tick(id, sub, done)) : this.save('tasks', tickSub(this.get('tasks', id), sub, done, this.me, new Date().toISOString())); }
+  // Tạo việc của lần kế tiếp cho các việc lặp lại đã tới ngày. list: [{ id, turn }]. Một việc lỗi thì các việc khác vẫn được tạo, lần sau thử lại.
+  // Không có máy chủ thì tự ghi: việc mới trước, rồi mới gỡ luật lặp khỏi việc cũ, để mất mạng giữa chừng cũng không mất chuỗi.
+  async repeat(list, today) {
+    const each = async (run) => { for (const x of list) await run(x).catch(() => {}); };
+    if (this.adapter.repeat) return this.#ask((a) => each(({ id, turn }) => a.repeat(id, turn, today)));
+    await each(async ({ id, turn }) => {
+      const t = this.get('tasks', id), next = nextTask(t, turn, (m) => !!this.get('members', m)), { repeat: _, ...old } = t;
+      if (!this.get('tasks', next.id)) await this.save('tasks', { ...next, updatedAt: new Date().toISOString(), updatedBy: '' }, undefined, true);
+      await this.save('tasks', old, undefined, true);
+    });
+  }
+  // Gộp, đổi tên hoặc bỏ thẻ trên mọi công việc. from: mọi cách viết đang có của các thẻ được chọn.
+  async mergeTags(from, to) {
+    if (this.adapter.mergeTags) return this.#ask((a) => a.mergeTags(from, to));
+    for (const t of this.all('tasks').filter((x) => x.tags?.some((n) => from.includes(n)))) await this.save('tasks', mergeTags(t, from, to), undefined, true);
+  }
   get project() { return { id: 'project', name: 'New project', ...this.get('settings', 'project') }; }
   export() { return Object.fromEntries(COLLECTIONS.filter((c) => c !== 'notices').map((c) => [c, this.all(c)])); }
 }

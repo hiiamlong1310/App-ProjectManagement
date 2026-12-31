@@ -7,7 +7,7 @@ import { FolderAdapter, folderSupported, pickFolder, rememberFolder, recallFolde
 import { GraphAdapter, signIn } from './adapters/graph.js';
 import { SupabaseAdapter } from './adapters/supabase.js';
 import { toast, message, quick, calm, called } from './ui.js';
-import { access, canCreate, isManager, hasNew } from './access.js';
+import { access, canCreate, isManager, hasNew, hasRepeat } from './access.js';
 import * as auth from './auth.js';
 import { gate } from './views/login.js';
 import { icon } from './icons.js';
@@ -23,6 +23,8 @@ import { openSearch, setPlaces, searchTag } from './views/search.js';
 import { pickDay, closeFloat, replace } from './pickers.js';
 import { remember } from './views/drag.js';
 import { tagKey } from './tags.js';
+import { chains, dueTurn } from './repeat.js';
+import { holidays } from './holidays.js';
 
 // Có cấu hình Supabase thì bắt buộc đăng nhập. Bản offline mở từ ổ đĩa không có mạng nên không dùng.
 const team = !!cfg.supabase?.url && location.protocol !== 'file:';
@@ -37,7 +39,7 @@ create.querySelector('span').innerHTML = icon('plus'); create.onclick = () => T.
 const seek = document.getElementById('seek'), bell = document.getElementById('bell'); seek.innerHTML = icon('search'); seek.onclick = openSearch;
 conn.querySelector('.tile').innerHTML = icon(team ? 'users' : 'data'); conn.querySelector('b').textContent = VIEWS.data[0];
 // Khung tìm kiếm cũng mở được các màn hình theo tên hoặc theo từ hay dùng.
-const ALSO = { today: 'daily progress updates', kanban: 'board status', gantt: 'schedule timeline', matrix: 'matrix priority important', report: 'charts workload', library: 'documents files', data: 'data account members holidays backup project' };
+const ALSO = { today: 'daily progress updates', kanban: 'board status', gantt: 'schedule timeline', matrix: 'matrix priority important', report: 'charts workload', library: 'documents files', data: 'data account members holidays backup project merge rename tags' };
 setPlaces(() => [...Object.keys(VIEWS).map((k) => ({ title: VIEWS[k][0], icon: k !== 'data' ? k : team ? 'users' : 'data', tone: `t-${NAV_TONE[k] ?? 'slate'}`, hash: `#${k}`, also: ALSO[k] })), ...(canCreate() ? [{ title: 'New task', note: 'Open the form', icon: 'plus', tone: 't-lilac', also: 'add create', run: () => T.newTask() }] : []), ...(bell.hidden ? [] : [{ title: 'Notifications', note: 'Open the list', icon: 'bell', tone: 't-lilac', also: 'bell', run: () => bell.click() }])]);
 const mark = (a, on) => { if (on) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current'); };
 let busy = false, pending = false, shown = null;
@@ -96,7 +98,7 @@ function header(error) {
 }
 async function connect(adapter, after) {
   D.ui.note = '';
-  try { await store.use(adapter, () => setMe(readMe())); await after?.(); toast('Connected'); } catch (e) { if (e.name !== 'AbortError') D.ui.note = message(e); }
+  try { await store.use(adapter, () => setMe(readMe())); await after?.(); toast('Connected'); makeRepeats(); } catch (e) { if (e.name !== 'AbortError') D.ui.note = message(e); }
   render();
 }
 const readMe = () => { try { return localStorage.getItem(`pm-me-${store.adapter.kind}`) ?? ''; } catch { return ''; } };
@@ -125,6 +127,7 @@ const actions = {
   tag: (d) => searchTag(d.n), tags: () => { T.ui.tags = !T.ui.tags; render(); }, 'by-tag': (d) => { T.ui.tag = tagKey(T.ui.tag) === tagKey(d.n) ? '' : d.n; render(); },
   holiday: (d) => D.editHoliday(d.id), 'holidays-vn': (d) => D.addVietnam(d.n), zoom: (d) => { T.ui.zoom = d.n; shown = null; render(); document.getElementById(`opt-z-${d.n}`)?.focus({ preventScroll: true }); },
   account: (d) => D.editAccount(d.id), approve: (d) => D.approve(d.id), 'send-code': (d) => D.sendCode(d.id), password: () => D.changePassword(), signout: async () => { await auth.signOut(); location.reload(); },
+  'pick-tag': (d) => D.pickTag(d.n), 'tag-same': (d) => D.pickTags(JSON.parse(d.n)), 'tag-clear': () => D.pickTags([]), 'merge-tags': () => D.editTags(),
   member: (d) => D.editMember(d.id), profile: () => D.editMember(store.me, true), project: () => D.editProject(),
   pick: async () => { let h; try { h = await pickFolder(); } catch (e) { if (e.name !== 'AbortError') { D.ui.note = message(e); render(); } return; } await openFolder(h); },
   reconnect: () => openFolder(D.ui.waiting),
@@ -155,12 +158,22 @@ store.addEventListener('change', render); store.addEventListener('sync', () => h
 
 // Tự tải thay đổi của người khác khi app đang mở.
 let opened = today();
+// Việc lặp lại đã tới ngày thì tạo việc mới. Máy nào mở app trước thì máy đó làm, mã việc tính từ ngày nên không bị trùng.
+const tried = new Map(); let making = false;
+async function makeRepeats() {
+  if (making || busy || !store.adapter || !hasRepeat()) return;
+  const day = today(), off = holidays(), list = [];
+  for (const { head } of chains(store.all('tasks')).values()) { const turn = head && dueTurn(head, day, off), k = turn && `${head.id} ${turn.day}`; if (turn && !(Date.now() - tried.get(k) < 3e5)) { tried.set(k, Date.now()); list.push({ id: head.id, turn }); } }
+  if (!list.length) return;
+  making = true; try { await store.repeat(list, day); } catch (e) { header(e); } finally { making = false; }
+}
 async function sync() {
   // App mở qua đêm: đang xem hôm nay thì sang ngày mới vẫn là hôm nay.
   if (today() !== opened) { if (T.ui.day === opened) T.ui.day = today(); opened = today(); render(); dayCheck(); }
+  if (store.adapter?.kind === 'demo') makeRepeats();
   // Tab đang ẩn thì nghỉ. Riêng khi bật thông báo nổi thì vẫn hỏi mỗi phút một lần.
   if (busy || !store.adapter || store.adapter.kind === 'demo' || (document.hidden && !(popups() && Date.now() - store.lastSync > 55e3))) return;
-  try { if (team) await checkAccount(); await store.refresh(); } catch (e) { header(e); }
+  try { if (team) await checkAccount(); await store.refresh(); await makeRepeats(); } catch (e) { header(e); }
 }
 // Mỗi ngày một lần, app của Supervisor và Admin nhờ máy chủ tìm việc vừa quá hạn để báo.
 const dayCheck = () => { if (team && isManager() && hasNew()) store.dailyCheck(today()).catch(() => {}); };
@@ -194,5 +207,5 @@ if (!team && folderSupported()) {
     else { D.ui.waiting = h; const b = document.getElementById('banner'); b.hidden = false; b.innerHTML = '<span>The app is showing sample data. Reopen your data folder.</span><button>Reopen folder</button>'; b.querySelector('button').onclick = async () => { await openFolder(h); if (store.adapter.kind === 'folder') b.hidden = true; }; }
   }
 }
-render();
+render(); makeRepeats();
 dlg.addEventListener('click', (e) => { if (e.target === dlg && !dlg.querySelector('textarea,input:not([type=range]):not([type=checkbox])')) dlg.close(); });

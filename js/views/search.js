@@ -4,12 +4,12 @@ import { esc, dm, num, clamp, fileKind } from '../util.js';
 import { store } from '../store.js';
 import { STATUSES, nameOf, isLate } from '../model.js';
 import { avatar, flash, unsaved, closeDialog } from '../ui.js';
-import { canCreate, hasNew } from '../access.js';
+import { canCreate, canUpdate, hasNew } from '../access.js';
 import { icon } from '../icons.js';
 import { leaveFloat } from '../pickers.js';
 import { tagsOf, tagUse, tagKey, tagTone } from '../tags.js';
 import { collect, query, wordsOf, parts, clip, byDue, MARKS } from '../search.js';
-import { editTask, newTask, recent, team, nick, short } from './tasks.js';
+import { editTask, dailyUpdate, newTask, recent, team, nick, short } from './tasks.js';
 import { docNodes, goDoc } from './library.js';
 
 const box = document.createElement('dialog'), touch = matchMedia('(pointer:coarse)').matches, MOST = 60, marks = new Set(), picked = new Set(); // picked: các thẻ đang chọn
@@ -17,7 +17,7 @@ box.className = 'finder'; box.setAttribute('aria-label', 'Search');
 box.innerHTML = `<div class="fhead">${icon('search')}<input id="look" type="text" role="combobox" aria-expanded="true" aria-autocomplete="list" aria-controls="look-list" autocomplete="off" autocapitalize="none" spellcheck="false" enterkeyhint="go" maxlength="200"><button type="button" class="fshut" aria-label="Close" title="Close (Esc)">${touch ? icon('close') : '<kbd>Esc</kbd>'}</button></div>
   <div class="fmarks" role="group" aria-label="Filter by state"></div><div class="fmarks" role="group" aria-label="Filter by person"></div><div class="fmarks ftags" role="group" aria-label="Filter by tag"></div>
   <div class="fbody"><p class="fnone" hidden></p><div id="look-list" role="listbox" aria-label="Results"></div></div>
-  <p class="fkeys"><span><kbd>↑</kbd> <kbd>↓</kbd> Move</span><span><kbd>Enter</kbd> Open</span><span class="ffile" hidden><kbd>Ctrl Enter</kbd> Open the file</span><b></b></p><p class="sr" role="status"></p>`;
+  <p class="fkeys"><span><kbd>↑</kbd> <kbd>↓</kbd> Move</span><span><kbd>Enter</kbd> Open</span><span class="ffile" hidden><kbd>Ctrl Enter</kbd> <span></span></span><b></b></p><p class="sr" role="status"></p>`;
 document.body.append(box);
 const input = box.querySelector('#look'), list = box.querySelector('#look-list'), body = box.querySelector('.fbody'), none = box.querySelector('.fnone'), [states, faces, labels] = box.querySelectorAll('.fmarks'), total = box.querySelector('.fkeys>b'), say = box.querySelector('[role=status]');
 let places = () => [], items = [], rows = [], at = 0, who = null, all = false, wide = false, from = '', timer;
@@ -77,11 +77,12 @@ function draw(keep) {
   clearTimeout(timer); timer = setTimeout(() => { say.textContent = idle ? '' : r.guess ? `No exact match, ${n} similar` : n ? total.textContent : 'No results'; }, 500);
   point(Math.max(0, was ? rows.findIndex((x) => x.kind === was.kind && x.id === was.id && x.title === was.title) : 0), !keep);
 }
+const updatable = (x) => !!x?.t && canUpdate(x.t); // ghi được báo cáo ngày ngay từ khung tìm
 // Đánh dấu một dòng. Con trỏ vẫn nằm ở ô tìm nên gõ tiếp được ngay.
 function point(i, show = true) {
   const els = list.querySelectorAll('.hit'); at = i; els.forEach((el, n) => el.setAttribute('aria-selected', n === i));
   if (els[i]) input.setAttribute('aria-activedescendant', els[i].id); else input.removeAttribute('aria-activedescendant');
-  box.querySelector('.ffile').hidden = !rows[i]?.links?.length;
+  const more = rows[i]?.links?.length ? 'Open the file' : updatable(rows[i]) ? 'Add update' : '', hint = box.querySelector('.ffile'); hint.hidden = !more; hint.lastElementChild.textContent = more;
   if (show) { if (i) els[i].scrollIntoView({ block: 'nearest' }); else body.scrollTop = 0; }
 }
 function people() {
@@ -107,14 +108,15 @@ export function openSearch(tag) {
   states.innerHTML = MARKS.map(([k, name, ic, tone]) => `<button type="button" class="t-${tone}" data-mark="${k}" data-name="${name}">${icon(ic)}${name}<b></b></button>`).join('');
   load(); people(); tagChips(); box.showModal(); draw(); input.focus(); input.select();
 }
-// file: mở thẳng file của tài liệu thay vì mở tài liệu đó trong Library.
-function pick(x, file) {
+// more: Ctrl + Enter. Tài liệu thì mở thẳng file, công việc thì mở thẳng form báo cáo ngày.
+function pick(x, more) {
   if (!x) return;
   if (x.stay) { x.run(); input.focus(); return; }
   box.close();
-  if (file && x.links?.length) { open(x.links[0], '_blank', 'noopener'); return; }
+  if (more && x.links?.length) { open(x.links[0], '_blank', 'noopener'); return; }
   closeDialog();
-  if (x.kind === 'task') editTask(x.id);
+  if (more && updatable(x)) dailyUpdate(x.t.id);
+  else if (x.kind === 'task') editTask(x.id);
   else if (x.kind === 'sub') { editTask(x.t.id); flash(document.querySelector(`#dlg li[data-id="${CSS.escape(x.id)}"]`) ?? document.getElementById(`dk-${x.t.id}-${x.id}`)?.closest('li'), 'center'); }
   else if (x.kind === 'doc') { goDoc(x.id); location.hash = '#library'; }
   else if (x.run) setTimeout(x.run); // đợi khung này đóng hẳn

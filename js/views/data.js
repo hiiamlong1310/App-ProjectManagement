@@ -4,7 +4,8 @@ import { holidays, saveHolidays, missingYear, vietnam } from '../holidays.js';
 import { parseShareLink } from '../link.js';
 import { folderSupported } from '../adapters/folder.js';
 import { form, options, people, tagFor, avatar, pill, message, toast, quick, seek } from '../ui.js';
-import { access, isAdmin, isManager, canRename, ROLES } from '../access.js';
+import { access, isAdmin, isManager, canRename, hasRepeat, ROLES } from '../access.js';
+import { tagUse, tagKey, tagTone, addTags, alike, spellings, LONG } from '../tags.js';
 import { oldDb, mineFirst } from './tasks.js';
 import { nameOf } from '../model.js';
 import * as auth from '../auth.js';
@@ -30,10 +31,10 @@ export function teamView() {
     ${access.autoApprove ? '<p class="warn">Anyone on the internet who finds this page can register and read all project data.</p>' : ''}
     ${ui.note ? `<p class="err" role="alert">${esc(ui.note)}</p>` : ''}
     <div class="scroll"><table><thead><tr><th>Name</th><th>Email</th><th>Access level</th><th>Status</th><th aria-label="Actions"></th></tr></thead><tbody>${ui.accounts.map((a) => `<tr><td><button class="link" data-act="account" data-id="${esc(a.email)}">${esc(store.get('members', a.member_id)?.name ?? a.name ?? a.email)}</button></td><td>${esc(a.email)}</td><td>${a.pending || a.email === access.email ? pill(TONE[a.role], nameOf(ROLES, a.role)) : `<div class="seg" role="group" aria-label="Access level of ${esc(a.name ?? a.email)}">${LEVELS.map(([k, l]) => `<button class="${TONE[k]}" data-act="level" data-id="${esc(a.email)}" data-n="${k}" aria-pressed="${a.role === k}">${l}</button>`).join('')}</div>`}</td><td class="nw">${a.pending ? pill('t-peach', 'Waiting', 'clock') : a.active ? (a.joined ? pill('t-mint', 'Active', 'check') : pill('t-butter', 'Invited', 'clock')) : pill('t-slate', 'Turned off')}</td><td class="nw">${a.pending ? `<button class="primary" data-act="approve" data-id="${esc(a.email)}">Approve</button>` : a.active ? `<button data-act="send-code" data-id="${esc(a.email)}">Send code</button>` : ''}</td></tr>`).join('')}</tbody></table></div>
-    <details><summary>What can each access level do?</summary><ul class="levels"><li>${pill(TONE.admin, 'Admin')} Everything, including adding accounts and changing access levels.</li><li>${pill(TONE.supervisor, 'Supervisor')} Tasks, schedule, members, project details and the Library. Approves requests from members.</li><li>${pill(TONE.member, 'Member')} Sees everything. Changes their own name and department. Creates tasks, updates their own tasks and daily reports, and ticks the sub tasks given to them. New dates, deleting and every change to the Library need approval from a Supervisor or Admin. Giving a task or a sub task to someone else needs approval from that person, a Supervisor or an Admin.</li></ul></details></section>` : '';
+    <details><summary>What can each access level do?</summary><ul class="levels"><li>${pill(TONE.admin, 'Admin')} Everything, including adding accounts and changing access levels.</li><li>${pill(TONE.supervisor, 'Supervisor')} Tasks, schedule, members, tags, project details and the Library. Approves requests from members.</li><li>${pill(TONE.member, 'Member')} Sees everything. Changes their own name and department. Creates tasks, updates their own tasks and daily reports, and ticks the sub tasks given to them. New dates, deleting and every change to the Library need approval from a Supervisor or Admin. Giving a task or a sub task to someone else needs approval from that person, a Supervisor or an Admin.</li></ul></details></section>` : '';
   const project = `<section class="panel me project"><div><h3>Project</h3><p>${esc(p.name)}</p></div>${edit ? '<p class="acts"><button data-act="project">Rename project</button></p>' : ''}</section>`;
   const rest = `<section class="panel"><h3>Members</h3>${edit ? '<p class="muted">People you can assign tasks to. Everyone with an account is here already. Add someone here if they do not need to sign in.</p>' : ''}<ul class="chips">${sorted('members').map((m) => chip('member', m, `${avatar(m, true)}${esc(m.name)}<small>${esc(m.role)}</small>`)).join('')}</ul>${edit ? '<button data-act="member">Add member</button>' : ''}</section>
-  ${edit ? '<section class="panel"><h3>Backup</h3><p>Save all project data as one JSON file. The free database plan has no automatic backup, so do this regularly.</p><button data-act="export">Download backup</button></section>' : ''}`;
+  ${tagsPanel()}${edit ? '<section class="panel"><h3>Backup</h3><p>Save all project data as one JSON file. The free database plan has no automatic backup, so do this regularly.</p><button data-act="export">Download backup</button></section>' : ''}`;
   const title = `<div class="bar"><h2>Settings</h2>${seek()}</div>${oldDb()}`;
   return accounts && innerWidth >= 1680 ? `${title}<div class="halves"><div>${accounts}${holidayPanel()}</div><div>${mine}${project}${rest}</div></div>` : title + mine + accounts + project + holidayPanel() + rest;
 }
@@ -104,6 +105,42 @@ export function editAccount(email) {
   const pick = document.getElementById('f-memberId');
   if (pick) pick.onchange = () => { const x = store.get('members', pick.value); if (x) { document.getElementById('f-name').value = x.name; document.getElementById('f-title').value = x.role ?? ''; } };
 }
+/* Thẻ: chọn các thẻ cùng nghĩa rồi gộp thành một, hoặc chọn một thẻ để đổi tên, bỏ khỏi mọi việc. Chỉ Supervisor và Admin, vì đổi trên việc của mọi người. */
+const chosen = new Set(); // các thẻ đang chọn, dạng tagKey
+const plural = (n) => `${n} task${n === 1 ? '' : 's'}`;
+function tagsPanel() {
+  if (!isManager() || !hasRepeat()) return '';
+  const use = tagUse(store.all('tasks')); for (const k of chosen) if (!use.some((x) => x.key === k)) chosen.delete(k);
+  const n = chosen.size, same = alike(use).filter((l) => !l.every((x) => chosen.has(x.key))).slice(0, 3), one = use.find((x) => chosen.has(x.key));
+  return `<section class="panel tagpanel"><h3>Tags</h3><p class="muted">${use.length ? 'Select tags with the same meaning to merge them, or one tag to rename or remove it.' : 'No tags yet. Add tags in any task, and they show up here.'}</p>
+    ${same.length ? `<ul class="alike">${same.map((l) => `<li><span class="tags">${l.map((x) => `<span class="tag ${tagTone(x.name)}"><span>${esc(x.name)}</span></span>`).join('')}</span><span>look alike</span><button data-act="tag-same" data-n="${esc(JSON.stringify(l.map((x) => x.key)))}">${l.length > 2 ? `Select all ${l.length}` : 'Select both'}</button></li>`).join('')}</ul>` : ''}
+    ${use.length ? `<div class="tagset">${use.map((x) => `<button id="tag-${esc(encodeURIComponent(x.key))}" class="${tagTone(x.name)}" data-act="pick-tag" data-n="${esc(x.key)}" aria-pressed="${chosen.has(x.key)}" aria-label="Tag ${esc(x.name)}, ${plural(x.n)}" title="${esc(x.name)}"><span class="hash">${esc(x.name)}</span><b>${x.n}</b></button>`).join('')}</div>
+    <p class="acts tagacts"><button id="tag-go" class="primary" data-act="merge-tags"${n ? '' : ' disabled'}>${n > 1 ? `Merge ${n} tags` : n ? `Rename or remove “${esc(one.name)}”` : 'Merge tags'}</button>${n ? '<button id="tag-none" data-act="tag-clear">Clear</button>' : ''}</p>` : ''}</section>`;
+}
+const redraw = () => store.dispatchEvent(new Event('change'));
+export const pickTag = (key) => { if (!chosen.delete(key)) chosen.add(key); redraw(); };
+export const pickTags = (keys) => { chosen.clear(); keys.forEach((k) => chosen.add(k)); redraw(); document.getElementById(keys.length ? 'tag-go' : `tag-${encodeURIComponent(tagUse(store.all('tasks'))[0]?.key)}`)?.focus({ preventScroll: true }); };
+export function editTags() {
+  const tasks = store.all('tasks'), use = tagUse(tasks), list = use.filter((x) => chosen.has(x.key)); if (!list.length) return;
+  const many = list.length > 1, count = (l) => tasks.filter((t) => t.tags?.some((n) => l.some((x) => x.key === tagKey(n)))).length, names = use.map((x) => x.name);
+  // Gõ đúng tên một thẻ khác đang có thì gộp luôn vào thẻ đó, theo cách viết của nó.
+  const target = (v) => { const to = addTags([], [v], names)[0] ?? '', other = use.find((x) => x.key === tagKey(to) && !list.includes(x)); return { to: list.some((x) => x.key === tagKey(to)) ? addTags([], [v])[0] : to, other }; };
+  const save = async (to, other) => { const all = other ? [...list, other] : list; await store.refresh().catch(() => {}); await store.mergeTags(spellings(store.all('tasks'), all.map((x) => x.name)), to); chosen.clear(); redraw(); };
+  const f = form({
+    title: many ? `Merge ${list.length} tags` : 'Rename or remove tag', saveLabel: many ? 'Merge' : 'Rename', done: (v) => { const { to, other } = target(v.tag); return many || other ? `Merged into #${to}` : `Renamed to #${to}`; },
+    fields: [
+      { name: 'tag', label: many ? 'Keep this name' : 'New name', value: list[0].name, required: true, auto: 'off', max: LONG },
+      ...(many ? [{ type: 'html', html: `<div class="tagmore" role="group" aria-label="Use one of these names">${list.map((x) => `<button type="button" class="tag ${tagTone(x.name)}" data-name="${esc(x.name)}"><span>${esc(x.name)}</span></button>`).join('')}</div>` }] : []),
+      { type: 'html', html: '<p class="tip" id="tag-tip" role="status"></p>' },
+    ],
+    check: (v) => (!target(v.tag).to ? 'Enter a name for the tag.' : !many && target(v.tag).to === list[0].name && spellings(tasks, [list[0].name]).length < 2 ? 'Type a different name.' : ''),
+    onSave: (v) => { const { to, other } = target(v.tag); return save(to, other); },
+    onDelete: many ? null : () => save(''), del: ['Remove tag', `Click again to remove it from ${plural(count(list))}`, 'Tag removed'],
+  });
+  const input = f.elements.tag, tip = f.querySelector('#tag-tip');
+  const show = () => { const { to, other } = target(input.value), l = other ? [...list, other] : list; tip.textContent = !many && to === list[0].name ? `Used in ${plural(count(l))}.` : `${other ? `#${other.name} is in use already, so the tags become one. ` : ''}${plural(count(l))} will show ${to ? `#${to}` : 'the new name'}. This cannot be undone.`; f.querySelectorAll('[data-name]').forEach((b) => b.setAttribute('aria-pressed', b.dataset.name === input.value.trim())); };
+  input.addEventListener('input', show); f.addEventListener('click', (e) => { const b = e.target.closest('[data-name]'); if (b) { input.value = b.dataset.name; show(); } }); show(); input.select();
+}
 export function changePassword() {
   form({
     title: 'Change password', saveLabel: 'Change password', done: 'Password changed',
@@ -132,7 +169,7 @@ export function dataView(cfg) {
   <section class="panel two"><div><h3>Who are you?</h3><label><span>Name recorded with your edits</span><select id="me" data-change="me">${options(people('Not selected'), store.me)}</select></label>${mineSwitch()}</div>
   <div><h3>Project</h3><p>${esc(p.name)}</p><button data-act="project">Rename project</button></div></section>
   <section class="panel"><h3>Members</h3><ul class="chips">${people_.map((m) => `<li><button data-act="member" data-id="${esc(m.id)}">${avatar(m, true)}${esc(m.name)}<small>${esc(m.role)}</small></button></li>`).join('')}</ul><button data-act="member">Add member</button></section>
-  ${holidayPanel()}
+  ${tagsPanel()}${holidayPanel()}
   <section class="panel"><h3>Backup</h3><p>Save all the data currently open as one JSON file.</p><button data-act="export">Download backup</button> ${demo ? '<button data-act="demo-reset">Reset sample data</button>' : ''}</section>`;
 }
 // own: người dùng tự sửa tên và bộ phận của mình, ai cũng làm được và không cần duyệt.

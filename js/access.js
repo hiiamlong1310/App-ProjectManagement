@@ -15,7 +15,9 @@ export const hasNew = () => !access.email || access.schema >= 4;
 // Bản 5 cho mỗi người tự đổi tên và bộ phận của mình trong Settings, không cần duyệt, và cho Member gắn thẻ (tag) vào việc của mình.
 export const canRename = () => isManager() || access.schema >= 5;
 export const hasTags = canRename;
-export const oldDatabase = () => isAdmin() && !!access.email && !(access.schema >= 5);
+// Bản 6 thêm việc lặp lại và gộp thẻ. Cả hai cần hàm ở máy chủ, nên bản cũ thì ẩn với mọi người.
+export const hasRepeat = () => !access.email || access.schema >= 6;
+export const oldDatabase = () => isAdmin() && !!access.email && !(access.schema >= 6);
 export const canUpdate = (task) => isManager() || (!!access.memberId && task?.memberId === access.memberId);
 // Người giữ một việc nhỏ đánh dấu xong được, dù công việc là của người khác.
 export const canTick = (task, sub) => canUpdate(task) || (!!access.memberId && sub.memberId === access.memberId);

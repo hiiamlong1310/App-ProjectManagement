@@ -24,7 +24,21 @@ Tên, Assignee, Start date, Due date (CP), Priority (Normal, High), Important (L
 - Member gắn thẻ cho việc của mình, không cần duyệt. Supervisor và Admin gắn cho mọi việc. Đổi thẻ không gửi thông báo.
 - Lọc: nhóm **Tags** ở menu trái của Kanban, Gantt, Eisenhower, Report. Tạo việc mới khi đang lọc thì việc nhận luôn thẻ đó.
 - Bấm vào một thẻ trên công việc để mở Search với thẻ đó.
+- Gộp thẻ: **Settings > Tags** (hoặc **Data** khi không dùng Supabase), chỉ Supervisor và Admin. Chọn các thẻ cùng nghĩa rồi bấm **Merge**, hoặc chọn một thẻ để đổi tên, bỏ khỏi mọi việc. App gợi ý sẵn các thẻ chỉ khác nhau dấu, dấu cách hoặc gạch nối. Gộp xong không hoàn tác được.
 - Quy tắc của thẻ nằm ở `js/tags.js`.
+
+### Việc lặp lại (Repeat)
+- Gạt **Repeat** cạnh ô Due date trong New task hoặc trong công việc, rồi chọn hàng ngày, hàng tuần (chọn được nhiều thứ) hoặc hàng tháng. Dòng **Next** cho biết ba lần kế tiếp.
+- Tới ngày, app tự tạo việc mới khi có người đầu tiên mở app, kể cả khi việc trước chưa xong. Nhiều người mở cùng lúc cũng chỉ có một việc. App đóng nhiều ngày thì chỉ tạo lần gần nhất, không tạo dồn.
+- Việc mới chép tên, người làm, Priority, Important, thẻ, link, ghi chú và việc nhỏ (chưa đánh dấu) của việc mới nhất. Sửa việc mới nhất thì các lần sau theo bản đã sửa. Việc tự tạo không gửi thông báo.
+- Dừng: tắt nút gạt rồi Save. Bật lại lúc nào cũng được, lần kế tiếp luôn sau ngày bật. Xóa việc mới nhất cũng dừng lặp.
+- Lịch sử nối với nhau: mở lần nào cũng thấy **Daily updates** của mọi lần, bấm vào ngày để mở lần đó.
+- Kanban chỉ giữ lần đã xong gần nhất ở cột Done, Gantt xếp mọi lần vào một hàng, Search chỉ hiện lần đã xong gần nhất. Report vẫn đếm đủ.
+- Member đặt lặp lại cho việc của mình, không cần duyệt. Luật tính ngày nằm ở `js/repeat.js`.
+
+### Báo cáo ngày (Daily updates)
+- Nhập được từ mọi tab: mở công việc rồi bấm **Add update**. Trong Search, chọn công việc rồi `Ctrl + Enter`. Ở Today vẫn có nút ngay trên dòng của việc.
+- Quên nhập hôm trước thì đổi ô **Day** để ghi bù. Ghi bù cho ngày cũ không kéo lùi tiến độ hiện tại.
 
 ## Nút (+)
 Gõ tên rồi Enter, khung vẫn mở để thêm tiếp. **More options** mở form đầy đủ với những gì đã chọn.
@@ -43,7 +57,7 @@ Nút **Search** ở hàng tiêu đề của mọi tab, phím `Ctrl + K`, hoặc 
 - Gõ trộn được tên việc, người, trạng thái, hạn (`late`, `today`, `tomorrow`), ghi chú, lý do Blocked, nội dung Daily updates và tên file. Ví dụ: `ha blocked`.
 - Gõ `#` và tên thẻ, hoặc bấm vào thẻ ở hàng dưới tên người. Chọn nhiều thẻ thì chỉ còn việc có đủ các thẻ đó.
 - Không muốn gõ thì bấm Overdue, Blocked, Due in 7 days... hoặc tên một người. Số trên nút là số dòng sẽ còn lại.
-- Mũi tên để chọn, Enter để mở, Ctrl + Enter mở thẳng file của tài liệu, Esc để đóng. Không có kết quả thì Enter mở form tạo việc với tên vừa gõ.
+- Mũi tên để chọn, Enter để mở, Esc để đóng. Ctrl + Enter: với công việc thì nhập báo cáo ngày, với tài liệu thì mở thẳng file. Không có kết quả thì Enter mở form tạo việc với tên vừa gõ.
 - Khớp ở tên đứng trước, việc đã xong đứng sau. Cách tìm nằm ở `js/search.js`, giao diện ở `js/views/search.js`.
 
 ## Người xem mặc định
@@ -58,7 +72,7 @@ Mỗi tab nhớ riêng, trên từng máy. Bật lên thì mỗi việc còn m�
 - Tuần bắt đầu từ thứ Hai. Gantt ở chế độ Week ghi số tuần theo ISO 8601: tuần 1 là tuần có thứ Năm đầu tiên của năm.
 - Thứ Bảy, Chủ nhật tô đỏ. Ngày lễ kẻ sọc trên Gantt, kèm tên và ghi chú trên lịch.
 - Danh sách ngày lễ sửa trong **Settings > Holidays**. Lịch Việt Nam có sẵn ở `js/holidays.js`: năm 2026, 2027 theo thông báo chính thức; năm 2028 đến 2035 tính theo âm lịch, cần đối chiếu khi có thông báo.
-- Bấm vào một việc ở Today, Kanban hay Gantt để xem lịch sử **Daily updates**: ngày nào, ai làm gì, có vấn đề gì.
+- Bấm vào một việc ở tab bất kỳ để xem lịch sử **Daily updates**: ngày nào, ai làm gì, có vấn đề gì.
 - Màn hình rộng từ 1241px: các lựa chọn (ngày, người, tỉ lệ) nằm trong menu bên trái. Màn hình nhỏ hơn: nằm trên đầu nội dung.
 
 ## Tab Eisenhower

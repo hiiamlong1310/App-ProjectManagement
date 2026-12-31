@@ -43,7 +43,7 @@ async function open() {
 test('schema: quyền Admin, Supervisor, Member', { skip: !PGlite && 'chưa cài pglite' }, async (t) => {
   const { db, as, save, denied, register, confirm, join } = await open();
   const [{ a }] = await as('admin', 'select public.my_account() a');
-  assert.equal(a.role, 'admin'); assert.equal(a.email, 'admin@x.com'); assert.equal(a.schema, 5);
+  assert.equal(a.role, 'admin'); assert.equal(a.email, 'admin@x.com'); assert.equal(a.schema, 6);
 
   await as('admin', `select public.save_account('sup@x.com','Binh','Production','supervisor',true)`);
   await as('admin', `select public.save_account('mem@x.com','Chi','Quality','member',true)`);
@@ -282,6 +282,31 @@ test('schema: thông báo, việc nhỏ và Library', { skip: !PGlite && 'chưa 
     await save('mem', 'library', node('m3', 'r1', ask('add', 'mem', 'x1'))); await save('mem', 'library', node('m4', 'm3', ask('add', 'mem', 'x2'))); await answer('sup', [{ id: 'm3', at: 'x1' }], false); assert.deepEqual([(await get('library', 'm3')).deleted, (await get('library', 'm4')).deleted], [true, true]); await denied(save('mem', 'library', node('m3', 'r1', ask('add', 'mem', 'x3'))));
     await edit('out', 'library', 'm1', ask('remove', 'out', 'd1')); await answer('sup', [{ id: 'm1', at: 'd1' }], true); assert.deepEqual([(await get('library', 'm1')).deleted, (await get('library', 'm2')).deleted, (await get('library', 'r1')).deleted], [true, true, false]); // xóa cả nhánh con
     await save('mem', 'library', node('m5', 'r1', ask('add', 'mem', 'y1'))); assert.equal(await kinds('sup'), 'lib-ask'); await as('sup', `select public.remove_record('library','r',null,true)`); for (const x of ['r', 'r1', 'm5']) assert.equal((await get('library', x)).deleted, true, x); assert.equal(await kinds('sup'), '');
+  });
+  await t.test('việc lặp lại: member bật trong việc của mình, tới ngày thì ai mở app cũng tạo được, đúng một việc', async () => {
+    const day = (n) => new Date(Date.now() + n * 864e5).toISOString().slice(0, 10), now = day(0), rule = (more) => ({ every: 'week', on: [1], len: 1, work: true, day: day(-7), ...more });
+    const next = (who, x, d, start = d, end = start, at = now) => as(who, 'select public.repeat_task($1,$2,$3,$4,$5)', [x, d, start, end, at]), rep = (more) => task('rep', 'mem', { start: day(-7), end: day(-6), tags: ['Audit'], note: 'Check list', status: 'blocked', blocker: 'Wait', progress: 50, subs: [sub('1', { done: true, doneBy: id.mem, doneAt: 'x', end: day(-6) }), sub('2', { memberId: id.mem })], ...more });
+    await quiet(); await save('mem', 'tasks', rep({ series: 'rep', repeat: rule() }));
+    for (const more of [{ series: 'other', repeat: rule() }, { repeat: rule() }, { series: 'rep', repeat: 'week' }, { series: 'rep', repeat: rule({ every: 'year' }) }, { series: 'rep', repeat: rule({ len: 61 }) }, { series: 'rep', repeat: rule({ len: -1 }) }, { series: 'rep', repeat: rule({ day: 'soon' }) }, { series: 'rep', repeat: rule({ x: 'y'.repeat(300) }) }]) await denied(save('mem', 'tasks', { ...rep(more), id: 'rep9' })), await denied(save('mem', 'tasks', rep(more), null, true));
+    await denied(edit('mem', 'tasks', 'rep', { series: 'rep9' })); await denied(edit('out', 'tasks', 'rep', { repeat: undefined })); // mã chuỗi không đổi được, việc của người khác không dừng được
+    await edit('mem', 'tasks', 'rep', { asks: { dates: { by: id.mem, at: 'a', start: day(-7), end: day(3) } } }); await quiet();
+    for (const [d, s, e, at] of [[day(1)], [day(-7)], [day(-8)], [day(0), day(1)], [day(0), day(-1)], [day(0), day(0), day(-1)], [day(0), day(0), day(200)], ['x', day(0)], [day(0), day(0), day(0), day(5)]]) await assert.rejects(next('out', 'rep', d, s, e, at), /not valid|Check the date/, `${d} ${s} ${e} ${at}`);
+    await denied(next(null, 'rep', now)); const stamp = (await get('tasks', 'rep')).data.updatedAt;
+    await next('out', 'rep', now, now, day(1)); const nid = `rep-${now.replaceAll('-', '')}`, n = (await get('tasks', nid)).data, was = (await get('tasks', 'rep')).data;
+    assert.deepEqual([n.id, n.title, n.memberId, n.start, n.end, n.status, n.progress, n.series, n.repeat.day, n.repeat.every, n.tags, n.note, 'asks' in n, 'blocker' in n], [nid, was.title, id.mem, now, day(1), 'todo', 0, 'rep', now, 'week', ['Audit'], 'Check list', false, false]);
+    assert.deepEqual(n.subs, [{ id: '1', title: 'Sub 1', done: false, end: day(1), memberId: '' }, { id: '2', title: 'Sub 2', done: false, end: '', memberId: id.mem }]);
+    assert.deepEqual(['repeat' in was, was.series, was.progress, was.updatedAt], [false, 'rep', 50, stamp]); for (const w of ['mem', 'sup', 'admin']) assert.equal(await kinds(w), '', w); // luật chuyển sang việc mới, không báo ai
+    await next('mem', 'rep', now); await next('sup', nid, now).catch(() => {}); assert.equal((await as('admin', `select count(*)::int n from public.records where coll = 'tasks' and data ->> 'series' = 'rep'`))[0].n, 2); // gọi lại không tạo thêm
+    await edit('mem', 'tasks', nid, { repeat: undefined }); await next('mem', nid, now); assert.equal('repeat' in (await get('tasks', nid)).data, false); await edit('mem', 'tasks', nid, { repeat: rule({ every: 'day', day: now }) }); // dừng rồi bật lại, vẫn cùng chuỗi
+    await save('mem', 'updates', { id: `${now}_u`, date: now, memberId: id.mem, taskId: nid, done: 'x', progress: 10 }); // báo cáo cho việc vừa được tạo
+  });
+  await t.test('gộp thẻ: Supervisor và Admin đổi trên mọi việc một lần, member thì không', async () => {
+    const merge = async (who, from, to) => (await as(who, 'select public.merge_tags($1,$2) n', [from, to]))[0].n, tags = async (x) => (await get('tasks', x)).data.tags;
+    await save('sup', 'tasks', task('g1', 'mem', { tags: ['QC', 'Line B', 'quality'] })); await save('sup', 'tasks', task('g2', 'sup', { tags: ['Quality'] })); await save('sup', 'tasks', task('g3', 'mem', { tags: ['Khác'] })); await save('sup', 'tasks', task('g4', 'mem')); await quiet();
+    const v3 = (await get('tasks', 'g3')).version, at = (await get('tasks', 'g1')).data.updatedAt; await denied(merge('mem', ['QC'], 'Quality')); await denied(merge(null, ['QC'], 'Quality'));
+    assert.equal(await merge('sup', ['QC', 'quality', 'Quality'], ' Quality '), 2); assert.deepEqual([await tags('g1'), await tags('g2'), (await get('tasks', 'g3')).version, (await get('tasks', 'g1')).data.updatedAt], [['Quality', 'Line B'], ['Quality'], v3, at]); // không trùng thẻ, giữ thứ tự, không đụng việc khác
+    assert.equal(await merge('admin', ['Quality'], ''), 2); assert.deepEqual([await tags('g1'), await tags('g2')], [['Line B'], []]); assert.equal(await merge('admin', ['Nope'], 'x'), 0); for (const w of ['mem', 'sup', 'admin']) assert.equal(await kinds(w), '', w);
+    await assert.rejects(merge('sup', ['Khác'], 'x'.repeat(41)), /40 characters/); await assert.rejects(merge('sup', [], 'x'), /40 characters/);
   });
   await t.test('sửa trên bản cũ thì báo xung đột, không báo thiếu quyền', async () => {
     await save('sup', 'tasks', task('z', 'mem')); const old = await get('tasks', 'z'); await edit('sup', 'tasks', 'z', { end: '2026-01-08' });

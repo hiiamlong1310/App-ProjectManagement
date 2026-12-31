@@ -94,12 +94,20 @@ language sql stable set search_path = '' as $$ select to_char(now() at time zone
 
 -- Các phần member được tự sửa trong công việc của mình. Ngày và người phụ trách thì phải xin duyệt (asks). Việc nhỏ (subs) kiểm tra riêng ở subs_ok.
 create or replace function private.locked_part(p_task jsonb) returns jsonb
-language sql immutable set search_path = '' as $$ select p_task - array['title', 'priority', 'important', 'tags', 'blocker', 'progress', 'status', 'note', 'links', 'asks', 'subs', 'updatedAt', 'updatedBy'] $$;
+language sql immutable set search_path = '' as $$ select p_task - array['title', 'priority', 'important', 'tags', 'blocker', 'progress', 'status', 'note', 'links', 'asks', 'subs', 'series', 'repeat', 'updatedAt', 'updatedBy'] $$;
 -- Thẻ (tag): tối đa 10 thẻ, mỗi thẻ 1 đến 40 ký tự, viết gì cũng được.
 create or replace function private.tags_ok(p_task jsonb) returns boolean
 language sql immutable set search_path = '' as $$
   select case when not p_task ? 'tags' then true when jsonb_typeof(p_task -> 'tags') <> 'array' then false
     else jsonb_array_length(p_task -> 'tags') <= 10 and not exists (select 1 from jsonb_array_elements(p_task -> 'tags') x where jsonb_typeof(x) <> 'string' or length(btrim(x #>> '{}')) not between 1 and 40) end
+$$;
+-- Việc lặp lại: series là mã chung của cả chuỗi, bằng mã của việc đầu tiên và không đổi được nữa. repeat là luật lặp, chỉ nằm ở việc mới nhất.
+create or replace function private.repeat_ok(p_new jsonb, p_old jsonb, p_id text) returns boolean
+language sql immutable set search_path = '' as $$
+  select coalesce((p_new -> 'series' is not distinct from p_old -> 'series' or (coalesce(p_old ->> 'series', '') = '' and p_new ->> 'series' = p_id))
+    and case when not p_new ? 'repeat' then true when jsonb_typeof(p_new -> 'repeat') <> 'object' then false
+      else coalesce(p_new ->> 'series', '') <> '' and length((p_new -> 'repeat')::text) <= 300 and p_new -> 'repeat' ->> 'every' in ('day', 'week', 'month')
+        and p_new -> 'repeat' ->> 'len' ~ '^\d{1,2}$' and (p_new -> 'repeat' ->> 'len')::int <= 60 and p_new -> 'repeat' ->> 'day' ~ '^\d{4}-\d{2}-\d{2}$' end, false)
 $$;
 create or replace function private.is_range(p jsonb) returns boolean
 language sql immutable set search_path = '' as $$
@@ -147,7 +155,7 @@ begin
   select * into cur from public.records where coll = 'tasks' and id = p_id;
   if p_new ->> 'memberId' is distinct from p_me or length(btrim(coalesce(p_new ->> 'title', ''))) not between 1 and 200
     or coalesce(p_new ->> 'priority', 'normal') not in ('high', 'normal', 'low') or coalesce(p_new ->> 'important', 'low') not in ('high', 'low')
-    or length(coalesce(p_new ->> 'blocker', '')) > 300 or not private.tags_ok(p_new) or not private.subs_ok(p_new, cur.data, p_me) then return false; end if;
+    or length(coalesce(p_new ->> 'blocker', '')) > 300 or not private.tags_ok(p_new) or not private.repeat_ok(p_new, cur.data, p_id) or not private.subs_ok(p_new, cur.data, p_me) then return false; end if;
   if cur.id is null then
     return private.is_range(p_new) and coalesce(p_new ->> 'status' in ('todo', 'doing', 'blocked', 'done'), false) and not p_new ? 'answer' and private.asks_ok(p_new -> 'asks', null, p_me, private.subs_of(p_new));
   end if;
@@ -473,6 +481,52 @@ begin
   return v;
 end $$;
 
+-- Tạo việc của lần kế tiếp. Ai mở app trước trong ngày thì máy người đó gọi hàm này, gọi trùng cũng chỉ ra một việc vì mã việc tính từ ngày.
+-- Ngày do app tính (js/repeat.js) vì lịch nghỉ lễ nằm ở app. Hàm chỉ nhận ngày sau lần trước và không quá hôm nay, nên không tạo trước được.
+-- Không gửi thông báo giao việc, để người làm việc hàng ngày không bị báo mỗi sáng.
+create or replace function public.repeat_task(p_id text, p_day text, p_start text, p_end text, p_today text)
+returns void language plpgsql security definer set search_path = '' as $$
+declare me public.accounts; cur public.records; next_id text; gap int; d jsonb;
+begin
+  perform pg_advisory_xact_lock(7270001);
+  me := private.me();
+  if me.role is null then raise exception 'Your account has no access.' using errcode = '42501'; end if;
+  if coalesce(p_today, '') !~ '^\d{4}-\d{2}-\d{2}$' or abs(p_today::date - now()::date) > 1 then raise exception 'Check the date on this computer.' using errcode = '22023'; end if;
+  select * into cur from public.records where coll = 'tasks' and id = p_id and not deleted;
+  if jsonb_typeof(cur.data -> 'repeat') is distinct from 'object' or coalesce(cur.data ->> 'series', '') = '' then return; end if; -- máy khác vừa tạo, hoặc vừa có người dừng lặp
+  if not private.is_range(jsonb_build_object('start', p_start, 'end', p_end)) or coalesce(p_day, '') !~ '^\d{4}-\d{2}-\d{2}$' or p_day > p_start or p_start > p_today
+    or p_day <= coalesce(cur.data -> 'repeat' ->> 'day', '') or p_start <= cur.data ->> 'start' or p_end::date - p_start::date > 100 then raise exception 'The dates of the next task are not valid.' using errcode = '22023'; end if;
+  next_id := (cur.data ->> 'series') || '-' || replace(p_day, '-', '');
+  if exists (select 1 from public.records where coll = 'tasks' and id = next_id and not deleted) then return; end if;
+  gap := p_start::date - (cur.data ->> 'start')::date;
+  d := cur.data - array['asks', 'answer', 'blocker'] || jsonb_build_object('id', next_id, 'start', p_start, 'end', p_end, 'status', 'todo', 'progress', 0,
+    'memberId', case when private.is_member(cur.data ->> 'memberId') then cur.data ->> 'memberId' else '' end, 'repeat', (cur.data -> 'repeat') || jsonb_build_object('day', p_day), 'updatedAt', private.stamp(), 'updatedBy', '');
+  if d ? 'subs' then
+    d := d || jsonb_build_object('subs', (select coalesce(jsonb_agg(s - array['doneBy', 'doneAt'] || jsonb_build_object('done', false, 'memberId', case when private.is_member(s ->> 'memberId') then s ->> 'memberId' else '' end,
+      'end', case when coalesce(s ->> 'end', '') = '' then '' else to_char((s ->> 'end')::date + gap, 'YYYY-MM-DD') end) order by at), '[]') from jsonb_array_elements(private.subs_of(d)) with ordinality x(s, at)));
+  end if;
+  perform private.write_record('tasks', next_id, d, null, true, false, me.member_id);
+  perform private.write_record('tasks', p_id, cur.data - 'repeat', null, true, false, cur.updated_by);
+end $$;
+
+-- Gộp hoặc đổi tên thẻ trên mọi công việc cùng lúc. p_from: mọi cách viết của các thẻ được chọn. p_to: tên còn lại, để trống là bỏ thẻ. Trả về số việc đã đổi.
+-- Giữ nguyên updatedAt của công việc, vì tab Report dùng mốc đó để vẽ tiến độ.
+create or replace function public.merge_tags(p_from text[], p_to text)
+returns int language plpgsql security definer set search_path = '' as $$
+declare me public.accounts; r public.records; keep text := btrim(coalesce(p_to, '')); n int := 0;
+begin
+  perform pg_advisory_xact_lock(7270001);
+  me := private.me();
+  if me.role is null or me.role = 'member' then raise exception 'Your access level does not allow this change.' using errcode = '42501'; end if;
+  if length(keep) > 40 or coalesce(cardinality(p_from), 0) not between 1 and 500 then raise exception 'A tag can have up to 40 characters.' using errcode = '22023'; end if;
+  for r in select * from public.records where coll = 'tasks' and not deleted and jsonb_typeof(data -> 'tags') = 'array' and data -> 'tags' ?| p_from order by version loop
+    perform private.write_record('tasks', r.id, r.data || jsonb_build_object('tags', (select coalesce(jsonb_agg(y.t order by y.at), '[]')
+      from (select x.t, min(x.at) as at from (select case when e.t = any(p_from) then keep else e.t end as t, e.at from jsonb_array_elements_text(r.data -> 'tags') with ordinality e(t, at)) x where x.t <> '' group by x.t) y)), null, true, false, me.member_id);
+    n := n + 1;
+  end loop;
+  return n;
+end $$;
+
 -- Trả lời đề xuất trong Library. p_items: [{ id, at }], đúng những gì người duyệt đang nhìn thấy, nhánh trên đứng trước nhánh dưới.
 -- Người gửi chỉ rút được đề xuất của mình (p_ok = false). Từ chối một nhánh mới thì các nhánh mới nằm dưới nó cũng mất theo.
 create or replace function public.decide_library(p_items jsonb, p_ok boolean)
@@ -607,7 +661,7 @@ end $$;
 -- Người chưa được duyệt hoặc bị khóa chỉ biết trạng thái của mình, không nhận thêm gì.
 create or replace function public.my_account() returns jsonb
 language sql stable security definer set search_path = '' as $$
-  select case when a.active then jsonb_build_object('email', a.email, 'role', a.role, 'memberId', a.member_id, 'schema', 5)
+  select case when a.active then jsonb_build_object('email', a.email, 'role', a.role, 'memberId', a.member_id, 'schema', 6)
       || case when a.role = 'admin' then jsonb_build_object('autoApprove', (select o.auto_approve from private.options o)) else '{}' end
     else jsonb_build_object('blocked', case when a.pending then 'pending' else 'off' end) end
   from private.my_row() a where a.email is not null
@@ -646,9 +700,11 @@ grant usage on schema private to authenticated;
 grant execute on function private.my_role(), private.my_member() to authenticated;
 revoke all on function public.save_record(text, text, jsonb, bigint, boolean), public.remove_record(text, text, bigint, boolean), public.decide_request(text, text, boolean, text),
   public.save_account(text, text, text, text, boolean, text), public.remove_account(text), public.list_accounts(), public.set_auto_approve(boolean), public.my_account(),
-  public.tick_sub(text, text, boolean), public.decide_library(jsonb, boolean), public.read_notices(text[]), public.daily_check(text) from public, anon;
+  public.tick_sub(text, text, boolean), public.decide_library(jsonb, boolean), public.read_notices(text[]), public.daily_check(text),
+  public.repeat_task(text, text, text, text, text), public.merge_tags(text[], text) from public, anon;
 grant execute on function public.save_record(text, text, jsonb, bigint, boolean), public.remove_record(text, text, bigint, boolean), public.decide_request(text, text, boolean, text),
   public.save_account(text, text, text, text, boolean, text), public.remove_account(text), public.list_accounts(), public.set_auto_approve(boolean), public.my_account(),
-  public.tick_sub(text, text, boolean), public.decide_library(jsonb, boolean), public.read_notices(text[]), public.daily_check(text) to authenticated;
+  public.tick_sub(text, text, boolean), public.decide_library(jsonb, boolean), public.read_notices(text[]), public.daily_check(text),
+  public.repeat_task(text, text, text, text, text), public.merge_tags(text[], text) to authenticated;
 
 notify pgrst, 'reload schema';

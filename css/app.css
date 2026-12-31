@@ -149,6 +149,15 @@ button.tag:hover:not(:disabled){background:var(--t);border-color:var(--d)}
 .tagbox .files .tag .ic{width:14px;height:14px;stroke-width:2.6}
 .tagmore{display:flex;flex-wrap:wrap;gap:8px;margin-top:8px}
 .tagmore .tag{min-height:34px;padding:2px 12px;font-size:14px}
+.tagmore [aria-pressed=true]{background:var(--m);border-color:var(--d);color:var(--ink)}
+/* Gộp thẻ trong Settings */
+.tagpanel .tagset{flex-wrap:wrap;margin:12px 0 0;padding:0;overflow:visible}
+.tagpanel .tagacts{margin-top:14px}
+.alike{list-style:none;display:grid;gap:8px;margin:12px 0 0;padding:0}
+.alike li{display:flex;flex-wrap:wrap;align-items:center;gap:6px 10px;padding:8px 8px 8px 14px;border-radius:var(--r-m);background:var(--butter-t);color:var(--butter-d);font-size:14px}
+.alike .tags{margin:0}
+.alike button{min-height:36px;margin-left:auto;padding:4px 12px;font-size:14px}
+#tag-tip{margin:0}
 /* Lọc theo thẻ */
 .tagset{display:flex;flex-wrap:wrap;gap:6px}
 .tagset button{display:inline-flex;align-items:center;gap:7px;max-width:100%;min-height:36px;padding:3px 11px;border-radius:99px;font-size:14px}
@@ -543,6 +552,47 @@ mark{background:none;color:var(--lilac-d);font-weight:600;text-decoration:underl
 .fields .reveal label{display:block;padding:2px 0 12px}
 .on .reveal label>span{color:var(--d)}
 
+/* Lặp lại: nút gạt nằm trên hàng nhãn của ô Due date, phần chọn trượt mở ngay bên dưới */
+.pair>div{grid-area:1/1}
+.pair>div+div{grid-column:2}
+.pair>.rep{grid-area:1/2;justify-self:end;align-self:start;gap:8px;min-height:24px;margin-top:-4px;font-size:14px;color:var(--soft)}
+.fields .rep>span:first-child{display:inline-flex;margin:0;color:inherit;font-weight:inherit;font-size:inherit}
+.rep .ic{width:16px;height:16px}
+.rep i{width:38px;height:22px}
+.rep i::before{width:16px;height:16px}
+.rep input{width:38px;height:22px;right:0}
+.rep input:checked+i::before{transform:translateX(16px)}
+.rep:has(:checked){color:var(--d);font-weight:600}
+.rep::after{content:"";position:absolute;inset:-10px -4px -2px -8px}
+@media(pointer:coarse){.rep::after{inset:-16px -4px -4px -8px}}
+.dates:has(+.again){transition:margin var(--glide)}
+.dates:has(+.again:not(.on)){margin-bottom:-14px}
+.again .reveal>div{margin:0;padding:0 14px;border-radius:14px;background:var(--t)}
+.again .seg{margin-top:14px;padding:4px;border-radius:12px;background:var(--paper)}
+.fields .again .seg label{position:relative;flex:1;border:0;padding:0}
+.again :is(.seg,.ondays) input{position:absolute;inset:0;width:100%;height:100%;min-height:0;margin:0;opacity:0;cursor:pointer}
+.fields .again .seg label>span{display:grid;place-items:center;min-height:38px;margin:0;border-radius:9px;color:var(--soft);font-size:15px;font-weight:500;transition:background-color var(--ease)}
+.fields .again .seg label:hover>span{background:var(--t)}
+.fields .again .seg input:checked+span{background:var(--m);color:var(--ink);font-weight:600}
+.again :is(.seg,.ondays) input:focus-visible+span{outline:3px solid var(--ring);outline-offset:1px}
+.ondays{display:grid;grid-template-columns:repeat(7,1fr);gap:8px;margin-top:12px}
+.ondays[hidden]{display:none}
+.fields .ondays label{position:relative;padding:0}
+.fields .again .ondays label>span{display:grid;place-items:center;min-height:40px;margin:0;border:1px solid var(--edge);border-radius:10px;background:var(--paper);color:var(--ink);font-size:14px;font-weight:500;transition:background-color var(--ease)}
+.fields .again .ondays label:nth-child(n+6)>span{color:var(--rose-d)}
+.fields .again .ondays input:checked+span{background:var(--m);border-color:var(--d);box-shadow:inset 0 0 0 1px var(--d);color:var(--ink);font-weight:600}
+.reprow{display:flex;flex-wrap:wrap;align-items:center;gap:4px 18px;margin-top:10px}
+.fields .reprow label{display:inline-flex;align-items:center;gap:8px;padding:0;margin:0}
+.fields .reprow label[hidden]{display:none}
+.fields .reprow label>span{display:inline;margin:0;color:var(--ink);font-size:15px;font-weight:500}
+.reprow select{width:auto;min-height:40px;padding-block:4px}
+.nexts{margin:8px 0 12px;color:var(--soft);font-size:14px}
+.nexts b{color:var(--d);font-weight:600}
+.replink{display:flex;flex-wrap:wrap;align-items:center;gap:4px 10px;padding:10px 14px;border-radius:var(--r-m);background:var(--blue-t);font-size:15px}
+.replink .ic{flex:none;width:18px;height:18px;color:var(--blue-d)}
+.rp{display:inline-grid;color:var(--soft)}
+.rp .ic{width:15px;height:15px}
+
 /* Nhật ký: ngày nào đã làm gì, vướng gì */
 .diary h3{display:flex;align-items:center;gap:8px;margin:0 0 8px;font-size:16px}
 .diary h3 span{min-width:26px;padding:0 8px;border-radius:99px;background:var(--blue-m);font-size:14px;line-height:26px;text-align:center}
@@ -555,12 +605,29 @@ mark{background:none;color:var(--lilac-d);font-weight:600;text-decoration:underl
 .diary .when b{font-weight:600}
 .diary output{padding:0 10px;border-radius:99px;background:var(--blue-t);color:var(--blue-d);font-size:14px;font-weight:600;line-height:24px}
 .diary .by{display:flex;align-items:center;gap:8px;margin:4px 0;font-size:14px;color:var(--soft)}
+.diary .when>.by{margin:0 0 2px}
 .diary .did{white-space:pre-line;overflow-wrap:anywhere;font-size:15px}
 .diary .stuck span{white-space:pre-line}
 .diary .links{margin-top:8px}
 .top{display:flex;align-items:center;justify-content:space-between;gap:12px}
 .tolog{display:inline-flex;align-items:center;gap:8px;min-height:44px;margin:-8px 0 0;padding:4px 12px;border-color:transparent;background:var(--blue-t);color:var(--blue-d);font-size:14px;font-weight:600;box-shadow:none}
 .tolog .ic{width:16px;height:16px;transform:rotate(90deg)}
+/* Việc lặp lại: báo cáo của mọi lần, mỗi lần có một dòng ngày đứng trên */
+.diary h3 small{font-size:14px;font-weight:400;color:var(--soft)}
+.diary .turn{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-left:-26px;padding:5px 6px 5px 12px;border-radius:10px;background:var(--fill);font-size:14px}
+.diary .turn+.turn{margin-top:8px}
+.diary li:not(.turn)+.turn{margin-top:-2px}
+.diary .turn+li:not(.turn){margin-top:10px}
+.diary .turn::before,.diary li.turn:not(:last-child)::after,.diary .older::before,.diary li:has(+:is(.turn,.older))::after{content:none!important}
+.diary .turn b{font-weight:600}
+.diary .turn .link{font-size:14px}
+.diary .here{background:var(--blue-t);color:var(--blue-d)}
+.diary .turn[hidden],.diary li[hidden]{display:none}
+.diary .older{margin:12px 0 0 -26px;padding:0}
+.topacts{display:flex;flex-wrap:wrap;justify-content:flex-end;gap:8px}
+.topact{display:inline-flex;align-items:center;gap:8px;min-height:44px;margin:-8px 0 0;padding:4px 14px;background:var(--lilac-t);border-color:var(--lilac-m);color:var(--lilac-d);font-size:15px;font-weight:600;box-shadow:none}
+.topact:hover{background:var(--lilac-m);color:var(--ink)}
+.topact .ic{width:18px;height:18px}
 .nodiary{margin-top:14px;font-size:14px;color:var(--soft)}
 .diary{margin-top:18px}
 @media(min-width:1000px){
@@ -1280,6 +1347,10 @@ kbd{display:inline-block;min-width:24px;padding:0 7px;border-radius:6px;backgrou
   .figures dt{font-size:13px}
   .figures dd{font-size:21px}
   dialog{padding:20px 18px}
+  .top:has(.tolog){flex-wrap:wrap;gap:10px 12px;margin-bottom:16px}
+  .top:has(.tolog) h2{margin:0}
+  .top:has(.tolog) .topacts{flex:1 0 100%;flex-wrap:nowrap}
+  .top:has(.tolog) .topacts button{flex:1;justify-content:center;margin:0;padding-inline:8px;white-space:nowrap}
   .finder{width:100vw;height:100dvh;max-height:none;margin:0;border-radius:0}
   .fhead{margin-inline:16px;gap:11px}
   .fhead input{font-size:18px}
@@ -1290,6 +1361,12 @@ kbd{display:inline-block;min-width:24px;padding:0 7px;border-radius:6px;backgrou
   .hit.job{grid-template-columns:36px minmax(0,1fr) 26px 52px}
   .hw>span:last-child,.hp{display:none}
   .fields,.pair{gap:14px 10px}
+  .pair>.rep{grid-area:2/1/auto/-1;justify-self:stretch;min-height:44px;margin:-6px 0 -10px;font-size:15px}
+  .rep i{margin-left:auto}
+  .rep::after{inset:0}
+  .ondays{gap:5px}
+  .again .reveal>div{padding:0 10px}
+  .fields .again .seg label>span{font-size:14px}
   .datebox{padding:8px;font-size:14px;white-space:nowrap}
   .datebox .ic{display:none}
   .days7{grid-template-columns:repeat(7,minmax(0,1fr))}
@@ -1376,7 +1453,7 @@ kbd{display:inline-block;min-width:24px;padding:0 7px;border-radius:6px;backgrou
   .brief .box .plus{width:44px;min-height:44px}
   .matrix .col h3 .plus{margin-block:-9px}
   .find kbd{display:none}
-  .fmarks button,.tagset button,.tagmore .tag{min-height:44px}
+  .fmarks button,.tagset button,.tagmore .tag,.alike button,.reprow select,.fields .again :is(.seg,.ondays) label>span{min-height:44px}
   .tagbox .files .tag,.tagbox .files .tag button{min-height:44px}
   .tagbox .files .tag button{width:44px}
   .tags{gap:8px}

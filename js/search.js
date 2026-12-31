@@ -74,6 +74,13 @@ function guess(x, words, hash) {
   const sum = words.reduce((n, w) => n + (hash.has(w) ? miss(x.g, w) : Math.min(miss(x.n, w), miss(x.w, w), x.g ? miss(x.g, w) : Infinity)), 0); return sum < Infinity ? { pts: -sum - (LESS[x.kind] ?? 0) / 10 } : null;
 }
 
+// Việc lặp lại đã xong nhiều lần thì chỉ giữ lần khớp nhất, bằng nhau thì lần gần nhất. Các lần còn lại xem trong lịch sử của việc đó.
+function once(found) {
+  const best = new Map(), k = (x) => (x.t?.series && x.status === 'done' ? `${x.kind} ${x.t.series} ${x.sub?.id ?? ''} ${x.who}` : '');
+  for (const x of found) { const id = k(x), b = id && best.get(id); if (id && (!b || (x.pts ?? 0) > (b.pts ?? 0) || ((x.pts ?? 0) === (b.pts ?? 0) && x.end > b.end))) best.set(id, x); }
+  return best.size ? found.filter((x) => { const id = k(x); return !id || best.get(id) === x; }) : found;
+}
+
 /* ---------- Bộ lọc bấm sẵn và tìm ---------- */
 // [mã, tên, icon, màu, điều kiện]
 export const MARKS = [
@@ -97,6 +104,7 @@ export function query(items, { text = '', who = null, marks = [], tags = [], day
   const match = (test) => (words.length ? items.map((x) => { const r = test(x, words, hash); return r && { ...x, ...r }; }).filter(Boolean) : items.filter((x) => x.unit));
   let found = match(rate), guessed = false;
   if (words.length && !found.length) { found = match(guess); guessed = found.length > 0; }
+  found = once(found);
   const count = Object.fromEntries(MARKS.map(([k]) => [k, found.filter((x) => fits(x, who, [...new Set([...marks, k])], tags, day)).length])), each = {};
   for (const x of found) if (x.tags?.length && fits(x, who, marks, tags, day)) for (const k of new Set(x.tags)) each[k] = (each[k] ?? 0) + 1;
   const rows = (free ? found : found.filter((x) => fits(x, who, marks, tags, day))).sort((a, b) => (words.length ? b.pts - a.pts || (b.mine ?? 0) - (a.mine ?? 0) : 0) || byDue(a, b));

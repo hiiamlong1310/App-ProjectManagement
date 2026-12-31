@@ -1,5 +1,5 @@
 // Thẻ (tag) của công việc: gõ gì cũng được. Các cách viết chỉ khác nhau chữ hoa, chữ thường được tính là một thẻ. Không đụng tới giao diện để dễ kiểm tra.
-import { num, clamp } from './util.js';
+import { num, clamp, plain } from './util.js';
 import { isLate } from './model.js';
 import { split } from './stats.js';
 
@@ -27,6 +27,13 @@ export function tagUse(tasks, test = () => true) {
     r.ways[tidy(x)] = (r.ways[tidy(x)] ?? 0) + 1; if (test(t)) r.n++;
   }
   return [...all.values()].map(({ key, n, ways }) => ({ key, n, name: Object.keys(ways).reduce((a, b) => (ways[b] > ways[a] ? b : a)) })).sort((a, b) => b.n - a.n || a.name.localeCompare(b.name, 'vi', { numeric: true }));
+}
+// Mọi cách viết đang có của các thẻ được chọn, để máy chủ so đúng từng chữ khi gộp hoặc đổi tên (merge_tags trong supabase/schema.sql).
+export function spellings(tasks, names) { const k = new Set(names.map(tagKey)); return [...new Set(tasks.flatMap((t) => tagsOf(t).filter((x) => k.has(tagKey(x)))))]; }
+// Các thẻ chỉ khác nhau dấu, khoảng trắng, gạch nối hoặc chữ s ở cuối: gợi ý gộp. use: kết quả của tagUse. Không đoán xa hơn, vì Line A và Line B là hai thẻ khác nhau.
+export function alike(use) {
+  const all = new Map(); for (const x of use) { const k = plain(x.name).replace(/[^\p{L}\p{N}]+/gu, '').replace(/(?<=[a-z]{3})s$/, ''); if (k) all.set(k, [...(all.get(k) ?? []), x]); }
+  return [...all.values()].filter((l) => l.length > 1);
 }
 // Số liệu theo thẻ cho tab Report: mỗi thẻ có bao nhiêu việc ở từng trạng thái, bao nhiêu việc trễ, xong trung bình bao nhiêu %.
 export const tagStats = (tasks, now) => tagUse(tasks).map((x) => {

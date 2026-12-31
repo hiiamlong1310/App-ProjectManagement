@@ -40,6 +40,8 @@ export class SupabaseAdapter {
   decideDocs(items, ok) { return this.#run('decide_library', { p_items: items, p_ok: ok }); }
   tick(id, sub, done) { return this.#run('tick_sub', { p_id: id, p_sub: sub, p_done: done }); }
   readNotices(ids) { return this.#run('read_notices', { p_ids: ids }); }
+  repeat(id, { day, start, end }, today) { return this.#run('repeat_task', { p_id: id, p_day: day, p_start: start, p_end: end, p_today: today }); }
+  mergeTags(from, to) { return this.#run('merge_tags', { p_from: from, p_to: to }); }
   dailyCheck(day) { return this.#run('daily_check', { p_today: day }); }
   async remove(coll, id, tag) {
     const version = await this.#call('remove_record', coll, id, tag);

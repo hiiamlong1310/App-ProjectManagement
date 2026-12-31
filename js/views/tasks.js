@@ -2,11 +2,13 @@ import { esc, today, addDays, diffDays, dm, dmy, dates, monthYear, weekday, week
 import { store } from '../store.js';
 import { holidays, holidayOn } from '../holidays.js';
 import { STATUSES, PRIORITIES, IMPORTANCE, levelOf, nameOf, isLate, applyProgress, applyStatus, askFor, settle, subsOf, subCount, fromSubs, markSubs, takeSubs, clash } from '../model.js';
-import { form, people, options, quick, tagFor, pill, meter, figure, avatar, faceOf, plus, subNote, linkList, linkProblem, seek, called, tagPill, tagRow } from '../ui.js';
-import { access, isManager, canUpdate, hasRequests, hasExtras, hasNew, hasTags, oldDatabase } from '../access.js';
+import { form, people, options, quick, toast, unsaved, tagFor, pill, meter, figure, avatar, faceOf, plus, subNote, linkList, linkProblem, seek, called, tagPill, tagRow } from '../ui.js';
+import { access, isManager, canUpdate, hasRequests, hasExtras, hasNew, hasTags, hasRepeat, oldDatabase } from '../access.js';
 import { icon } from '../icons.js';
 import { docsLike } from '../tree.js';
 import { tagsOf, hasTag, tagUse, tagKey, tagTone } from '../tags.js';
+import { EVERY, repeats, turns, chains, setRepeat, sayRule, sayDay } from '../repeat.js';
+import { pickDay, spoken } from '../pickers.js';
 import { dragCards } from './drag.js';
 import { subBar, subList, subTick, subsField, askSubs, tick, unfolded } from './subs.js';
 
@@ -24,6 +26,9 @@ export function setBrief(on) { briefs[ui.tab] = on; try { localStorage.setItem('
 // Những việc vừa mở, mới nhất trước: khung tìm kiếm hiện sẵn để mở lại không cần gõ.
 export const recent = () => { try { const l = JSON.parse(localStorage.getItem('pm-recent')); return Array.isArray(l) ? l : []; } catch { return []; } };
 const visit = (id) => { try { localStorage.setItem('pm-recent', JSON.stringify([id, ...recent().filter((x) => x !== id)].slice(0, 12))); } catch { /* không nhớ cũng không sao */ } };
+// Chuỗi việc lặp lại mà công việc này thuộc về: { list: mọi lần, mới nhất trước; head: lần đang giữ luật lặp, trống nếu đã dừng }. Tính một lần cho mỗi lần dữ liệu đổi.
+let linked = null; store.addEventListener('change', () => { linked = null; });
+export const chainOf = (t) => (t?.series ? (linked ??= chains(store.all('tasks'))).get(t.series) : undefined);
 export const byEnd = (a, b) => (a.end < b.end ? -1 : a.end > b.end ? 1 : 0);
 export const ofPerson = () => store.all('tasks').filter((t) => !ui.member || t.memberId === ui.member);
 // Thẻ đang lọc ở Kanban, Gantt, Eisenhower và Report. Thẻ đã bị gỡ khỏi mọi việc thì coi như không lọc.
@@ -63,8 +68,9 @@ export function peopleGroup(limit = 9) {
   return group('people', 'People', `<div class="faces">${one('', `<span class="av sm t-slate" aria-hidden="true">${icon('users')}</span><span>Everyone</span>`)}${[...top, ...(ui.everyone ? rest : [])].map((m) => one(m.id, `${avatar(m, true)}<span>${esc(nick(m))}</span>`, m.id === store.me ? `${m.name}, you` : nick(m) === m.name ? '' : m.name)).join('')}${rest.length ? `<button id="opt-more" class="more" data-act="everyone">${ui.everyone ? 'Show fewer' : `+${rest.length} more`}</button>` : ''}</div>`);
 }
 // Lọc theo thẻ: các thẻ có trong việc của người đang chọn, dùng nhiều đứng trước, kèm số việc. Bấm lần nữa thì bỏ lọc.
+// Việc lặp lại đã xong nhiều lần chỉ đếm một, như số thẻ đang thấy trên Kanban. Report là nơi thống kê nên đếm đủ.
 export function tagGroup(limit = 6) {
-  const on = tagKey(tagNow()), all = tagUse(store.all('tasks'), (t) => !ui.member || t.memberId === ui.member), list = all.filter((x) => x.n || x.key === on); if (!all.length) return '';
+  const on = tagKey(tagNow()), shown = ui.tab === 'report' ? null : new Set(lastDone(store.all('tasks').filter((t) => t.series && t.status === 'done')).map(([t]) => t)), all = tagUse(store.all('tasks'), (t) => (!ui.member || t.memberId === ui.member) && (!shown || !t.series || t.status !== 'done' || shown.has(t))), list = all.filter((x) => x.n || x.key === on); if (!all.length) return '';
   const few = list.length > limit + 1 ? list.slice(0, limit) : list, now = list.find((x) => x.key === on), show = ui.tags ? list : now && !few.includes(now) ? [...few.slice(0, -1), now] : few;
   return group('tags', 'Tags', list.length ? `<div class="tagset">${show.map((x) => `<button id="opt-g-${esc(encodeURIComponent(x.key))}" class="${tagTone(x.name)}" data-act="by-tag" data-n="${esc(x.name)}" aria-pressed="${x.key === on}" aria-label="Tag ${esc(x.name)}, ${x.n} task${x.n === 1 ? '' : 's'}" title="${esc(x.name)}"><span class="hash">${esc(x.name)}</span><b>${x.n}</b></button>`).join('')}${list.length > few.length ? `<button id="opt-tags" class="more" data-act="tags">${ui.tags ? 'Show fewer' : `+${list.length - show.length} more`}</button>` : ''}</div>` : '<p class="muted">No tags on these tasks.</p>');
 }
@@ -88,26 +94,31 @@ const noteField = (v) => ({ name: 'note', label: 'Notes', type: 'area', value: v
 // Lý do kẹt chỉ đi cùng trạng thái Blocked: việc hết kẹt thì bỏ lý do cũ. Bản schema.sql cũ không cho Member ghi mục này.
 const withReason = (t, why) => { const b = t.status === 'blocked' ? why ?? t.blocker ?? '' : ''; return !hasExtras() || b === (t.blocker ?? '') ? t : { ...t, blocker: b }; };
 const reason = (t) => (t.status === 'blocked' && t.blocker ? `<p class="stuck">${icon('alert')}<span>${esc(t.blocker)}</span></p>` : '');
-const flags = (t) => [t.priority === 'high' ? ['t-butter', 'High priority', 'flag'] : 0, t.important === 'high' ? ['t-lilac', 'Important', 'star'] : 0].filter(Boolean).map(([tone, l, ic]) => pill(`${tone} mark`, l, ic)).join('');
+// before: bao nhiêu lần trước đã xong mà không hiện ở đây.
+const again = (t, before = 0) => { const r = chainOf(t)?.head?.repeat; return r || before ? ['t-slate', [r ? EVERY.find(([k]) => k === r.every)[2] : '', before ? `${before} done before` : ''].filter(Boolean).join(', '), 'repeat'] : 0; };
+const flags = (t, before) => [t.priority === 'high' ? ['t-butter', 'High priority', 'flag'] : 0, t.important === 'high' ? ['t-lilac', 'Important', 'star'] : 0, again(t, before)].filter(Boolean).map(([tone, l, ic]) => pill(`${tone} mark`, l, ic)).join('');
 
 // Lưu một việc mới. Member giao cho người khác thì việc đứng tên mình cho tới khi người đó nhận. subs: danh sách việc nhỏ lấy từ form.
-export async function createTask({ subs, status = 'todo', ...v }, id = newId('t')) {
+export async function createTask({ subs, repeat, status = 'todo', ...v }, id = newId('t')) {
   if (!v.tags?.length || !hasTags()) delete v.tags;
   const at = now(), t = { id, status, progress: status === 'done' ? 100 : 0, start: v.start, end: v.end, memberId: store.me };
-  const all = isManager() ? { ...t, ...v } : askFor(t, v, store.me, at), list = JSON.parse(subs || '[]');
+  const one = isManager() ? { ...t, ...v } : askFor(t, v, store.me, at), all = repeat && hasRepeat() ? setRepeat(one, JSON.parse(repeat), today()) : one, list = JSON.parse(subs || '[]');
   await store.save('tasks', list.length ? fromSubs({ ...all, ...takeSubs(all, list, store.me, at, isManager()) }) : all); visit(id); return id;
 }
 // Việc giao cho người khác có thể không hiện ở màn hình đang lọc theo mình, nên câu báo nói rõ việc đó của ai.
 export const created = (memberId, text = 'Task created') => { const m = store.get('members', memberId); return memberId === store.me ? text : !isManager() ? `${text}. Waiting for ${who(memberId)} to accept` : `${text} ${m ? `for ${called(m)}` : 'without an assignee'}`; };
+// Ngày của lần kế tiếp, để câu báo sau khi lưu nói rõ khi nào có việc mới. rule: luật lặp dạng JSON lấy từ form.
+const nextOne = (t, rule) => { const x = rule && turns(setRepeat(t, JSON.parse(rule), today()), holidays())[0]; return x ? `. Next one: ${sayDay(x.start)}` : ''; };
 // Tạo nhanh: chỉ cần gõ tên. Mọi mục khác đã có sẵn lựa chọn mặc định, bấm để đổi. p: thuộc tính có sẵn khi mở từ nút (+).
 export function newTask(p = {}) {
   const id = newId('t'), day = today(), lock = !isManager(), memberId = p.memberId ?? store.me;
   const f = form({
-    title: 'New task', saveLabel: 'Create task', done: (v) => created(v.memberId), wide: true,
+    title: 'New task', saveLabel: 'Create task', done: (v) => created(v.memberId) + nextOne({ id, start: v.start }, v.repeat), wide: true,
     fields: [
       { name: 'title', label: 'Task name', value: p.title ?? '', required: true, auto: 'off', names: usedNames() },
       { name: 'memberId', label: 'Assignee', type: 'person', ...assignees(memberId, !lock), value: memberId, hint: lock ? HANDOVER : '' },
-      { type: 'dates', label: 'Start date', label2: DUE, start: p.start ?? day, end: p.end ?? addDays(day, 1) },
+      { type: 'dates', label: 'Start date', label2: DUE, start: p.start ?? day, end: p.end ?? addDays(day, 1), repeat: hasRepeat() ? {} : null },
+      ...(hasRepeat() ? [{ name: 'repeat', type: 'repeat', fresh: true }] : []),
       priorityField(p.priority), importantField(p.important), ...(hasTags() ? [tagsField(p.tags)] : []), ...(hasNew() ? [subsField({ memberId }, lock)] : []), linksField([]), noteField(''),
     ],
     check: checkTask,
@@ -124,16 +135,20 @@ export function editTask(id, draft) {
   const tag = tagFor('tasks', t.id), view = !canUpdate(t), ask = !isManager(), lock = view || (ask && !hasRequests()), asks = Object.entries(t.asks ?? {});
   const only = (off, field, html) => (off ? { label: field.label, half: field.half, name: field.name, fixed: html } : field), [k, n] = subCount(t);
   const tags = tagsOf(t), noTags = lock || !hasTags();
+  // Việc lặp lại: bật, sửa, dừng ở việc mới nhất. Mở lần cũ thì chỉ đường tới việc mới nhất.
+  const chain = chainOf(t), holder = chain?.head ?? chain?.list[0] ?? t, rule = repeats(t) ? t.repeat : null, turnable = !lock && hasRepeat() && holder.id === t.id, still = () => { const h = chainOf(store.get('tasks', t.id))?.head; return !h || h.id === t.id; };
+  const newest = holder.id === t.id ? '' : `<button type="button" class="link" data-turn="${esc(holder.id)}">Open the newest task</button>`, says = chain?.head ? sayRule(chain.head.repeat) : 'Repeating has stopped';
+  const repeatNote = turnable || !chain || (!chain.head && !newest) ? [] : [{ type: 'html', html: `<p class="replink">${icon('repeat')}<span>${says}.${newest ? ' This is an earlier task.' : ''}</span>${newest}</p>` }];
   const subs = !hasNew() || lock && !n ? [] : lock ? [{ type: 'html', html: `<div class="fld"><span class="lab">Sub tasks <output>${k}/${n}</output></span>${subList(t, 'dk')}</div>` }] : [subsField(t, ask)];
   // Member giao việc nhỏ cho người khác thì cũng là một yêu cầu.
   const gives = (list) => JSON.parse(list || '[]').some((s) => !s.to && s.memberId && s.memberId !== store.me && s.memberId !== subsOf(t).find((x) => x.id === s.id)?.memberId);
   const f = form({
-    title: view ? 'Task details' : 'Edit task', wide: true, side: diary(t), done: (v) => (ask && !lock && (v.start !== t.start || v.end !== t.end || v.memberId !== t.memberId || gives(v.subs)) ? 'Saved. Your request was sent for approval' : 'Saved'),
+    title: view ? 'Task details' : 'Edit task', wide: true, side: diary(t), ...(view ? {} : { act: { label: 'Add update', icon: 'edit', say: 'Save or close this form before you add an update.', run: () => dailyUpdate(id, { back: true }) } }), done: (v) => (turnable && !!v.repeat !== !!rule ? (v.repeat ? `Saved${nextOne(t, v.repeat)}` : 'Saved. No new tasks will be created') : ask && !lock && (v.start !== t.start || v.end !== t.end || v.memberId !== t.memberId || gives(v.subs)) ? 'Saved. Your request was sent for approval' : 'Saved'),
     fields: [
       ...(asks.length ? [{ type: 'html', html: `<div class="warn">${asks.map(([kind, a]) => `<p>${icon('clock')}<span>Waiting for approval: ${esc(describe(t, kind, a))}</span></p>`).join('')}</div>` }] : []),
       only(lock, { name: 'title', label: 'Task name', value: t.title, required: true, auto: 'off', names: usedNames() }, esc(t.title)),
       only(lock, { name: 'memberId', label: 'Assignee', type: 'person', ...assignees(t.memberId, !ask || !t.memberId), value: t.memberId, hint: ask ? HANDOVER : '' }, avatar(store.get('members', t.memberId), true) + esc(who(t.memberId))),
-      ...(lock ? [{ name: 'start', label: 'Start date', half: true, fixed: esc(dmy(t.start)) }, { name: 'end', label: DUE, half: true, fixed: esc(dmy(t.end)) }] : [{ type: 'dates', label: 'Start date', label2: DUE, start: t.start, end: t.end }]),
+      ...(lock ? [{ name: 'start', label: 'Start date', half: true, fixed: esc(dmy(t.start)) }, { name: 'end', label: DUE, half: true, fixed: esc(dmy(t.end)) }] : [{ type: 'dates', label: 'Start date', label2: DUE, start: t.start, end: t.end, repeat: turnable ? { value: !!rule } : null }]), ...(turnable ? [{ name: 'repeat', type: 'repeat', value: rule, task: t }] : []), ...repeatNote,
       ...(ask && !lock ? [{ type: 'html', html: '<div class="why" hidden><p class="tip">A supervisor or an admin must approve new dates. The current dates stay until then.</p>' }, { name: 'why', label: 'Reason for the new dates (optional)', value: '' }, { type: 'html', html: '</div>' }] : []),
       only(lock, priorityField(t.priority), nameOf(PRIORITIES, levelOf(PRIORITIES, t.priority))), only(lock || !hasExtras(), importantField(t.important), nameOf(IMPORTANCE, levelOf(IMPORTANCE, t.important))),
       ...(noTags && !tags.length ? [] : [only(noTags, tagsField(tags), `<span class="tags">${tags.map(tagPill).join('')}</span>`)]),
@@ -143,31 +158,45 @@ export function editTask(id, draft) {
       only(view, linksField(t.links), linkList(t.links) || 'No links'), only(view, noteField(t.note), esc(t.note) || 'No notes'),
     ],
     check: checkTask,
-    onSave: view ? null : async ({ progress, blocked, blocker, links, subs, tags: marks, ...rest }, force) => {
+    onSave: view ? null : async ({ progress, blocked, blocker, links, subs, tags: marks, repeat, ...rest }, force) => {
       let cur = t; if (force && ask) { await store.refresh(); cur = store.get('tasks', t.id) ?? t; } // ghi đè nhưng không kéo lùi phần đã được duyệt
       const v = { ...(lock ? { note: rest.note } : rest), links: splitLinks(links) }, list = noTags ? null : JSON.parse(marks || '[]'); if (list && (list.length || cur.tags)) v.tags = list;
-      const next = lock ? { ...cur, ...v } : ask ? askFor({ ...cur, start: t.start, end: t.end, memberId: t.memberId }, v, store.me, now()) : settle(cur, v);
+      let next = lock ? { ...cur, ...v } : ask ? askFor({ ...cur, start: t.start, end: t.end, memberId: t.memberId }, v, store.me, now()) : settle(cur, v);
       if (ask) Object.assign(next, { start: cur.start, end: cur.end, memberId: cur.memberId });
+      if (turnable) next = setRepeat(next, repeat && still() ? JSON.parse(repeat) : null, today()); // lần kế tiếp vừa được tạo thì luật lặp đã nằm ở đó
       if (subs !== undefined) Object.assign(next, takeSubs(next, JSON.parse(subs), store.me, now(), !ask));
       return store.save('tasks', withReason(applyProgress({ ...next, status: num(progress) === 0 && num(t.progress) === 0 && t.status === 'todo' ? 'todo' : t.status === 'blocked' ? 'doing' : t.status }, progress, blocked), blocker), tag(force));
     },
     onDelete: lock || (ask && t.asks?.remove) ? null : ask ? () => store.save('tasks', { ...t, asks: { ...t.asks, remove: { by: store.me, at: now() } } }, tag()) : () => store.remove('tasks', t.id, tag()),
-    ...(ask ? { del: ['Ask to delete', 'Click again to send', 'Request sent. A supervisor or an admin will decide'] } : {}),
+    ...(ask ? { del: ['Ask to delete', 'Click again to send', 'Request sent. A supervisor or an admin will decide'] } : rule ? { del: ['Delete', 'Click again to delete and stop repeating', 'Deleted. No new tasks will be created'] } : {}),
   });
   if (ask && !lock) f.addEventListener('change', () => {
     f.querySelector('.why').hidden = f.elements.end.value === t.end && f.elements.start.value === t.start;
     f.querySelector('#h-memberId').hidden = f.elements.memberId.value === t.memberId;
+  });
+  // Lịch sử của chuỗi: bấm ngày của một lần để mở lần đó, bấm nút cuối để xem các lần cũ hơn.
+  f.addEventListener('click', (e) => {
+    const b = e.target.closest('[data-turn]'), more = e.target.closest('[data-older]');
+    if (b && !unsaved('Save or close this form before you open another task.')) editTask(b.dataset.turn);
+    if (more) { const l = f.querySelectorAll('.diary li[hidden]'); l.forEach((x) => { x.hidden = false; }); more.closest('li').remove(); l[0]?.querySelector('button')?.focus(); }
   });
   // Việc của người khác: vẫn đánh dấu được việc nhỏ giao cho mình, lưu ngay không cần bấm Save.
   if (lock && n) f.addEventListener('change', async (e) => { const { change, id: of, n: sub } = e.target.dataset; if (change !== 'tick') return; await tick(of, sub, e.target.checked); editTask(id); document.getElementById(e.target.id)?.focus(); });
   if (draft !== undefined && f.elements.subs) { const x = f.querySelector('#f-sub'); x.value = draft; x.dispatchEvent(new Event('input')); x.focus(); x.scrollIntoView({ block: 'center' }); }
 }
 
-// Nhật ký của công việc: ngày nào, ai làm gì, vướng gì. Lấy từ các báo cáo nhập ở màn hình Today, mới nhất ở trên.
+// Nhật ký của công việc: ngày nào, ai làm gì, vướng gì. Lấy từ các báo cáo ngày, mới nhất ở trên.
+// Việc lặp lại thì gồm báo cáo của mọi lần trong chuỗi, chia theo từng lần.
+const TURNS = 12; // số lần hiện sẵn
 function diary(t) {
-  const list = store.all('updates').filter((u) => u.taskId === t.id).sort((a, b) => (a.date < b.date ? 1 : -1));
-  if (!list.length) return '<p class="nodiary">No daily updates yet. Add one from the Today screen.</p>';
-  return `<aside class="diary" aria-labelledby="diary-h"><h3 id="diary-h">Daily updates<span>${list.length}</span></h3><ol tabindex="0" aria-labelledby="diary-h">${list.map((u) => { const m = store.get('members', u.memberId), p = clamp(num(u.progress), 0, 100); return `<li class="${u.issue ? 'bad' : ''}"><p class="when"><b>${weekday(u.date)}, ${dmy(u.date)}</b><output>${p}%</output></p><p class="by">${avatar(m, true)}${esc(m?.name ?? 'Former member')}</p>${u.done ? `<p class="did">${esc(u.done)}</p>` : ''}${u.issue ? `<p class="stuck">${icon('alert')}<span>${esc(u.issue)}</span></p>` : ''}${linkList(u.links)}</li>`; }).join('')}</ol></aside>`;
+  const all = chainOf(t)?.list ?? [t], many = all.length > 1, of = new Map(all.map((x) => [x.id, []])); let n = 0;
+  for (const u of store.all('updates')) if (of.has(u.taskId)) { of.get(u.taskId).push(u); n++; }
+  if (!n && !many) return '<p class="nodiary">No daily updates yet.</p>';
+  const said = (u, hide, same) => { const m = store.get('members', u.memberId), p = clamp(num(u.progress), 0, 100), by = `class="by">${avatar(m, true)}${esc(m?.name ?? 'Former member')}`; return `<li class="${u.issue ? 'bad' : ''}"${hide}><p class="when">${same ? `<span ${by}</span>` : `<b>${weekday(u.date)}, ${dmy(u.date)}</b>`}<output>${p}%</output></p>${same ? '' : `<p ${by}</p>`}${u.done ? `<p class="did">${esc(u.done)}</p>` : ''}${u.issue ? `<p class="stuck">${icon('alert')}<span>${esc(u.issue)}</span></p>` : ''}${linkList(u.links)}</li>`; };
+  const span = (x) => (x.start === x.end ? `${weekday(x.start)}, ${dm(x.start)}` : dates(x.start, x.end));
+  const turn = (x, hide) => `<li class="turn${x.id === t.id ? ' here' : ''}"${hide}>${x.id === t.id ? `<b>This task, ${span(x)}</b>` : `<button type="button" class="link" data-turn="${esc(x.id)}" aria-label="Open the task of ${span(x)}">${span(x)}</button>`}${pill(x.status, nameOf(STATUSES, x.status))}</li>`;
+  const list = all.map((x, i) => { const hide = i < TURNS || x.id === t.id ? '' : ' hidden'; return (many ? turn(x, hide) : '') + of.get(x.id).sort((a, b) => (a.date < b.date ? 1 : -1)).map((u) => said(u, hide, many && x.start === x.end && u.date === x.start)).join(''); }).join(''), left = all.filter((x, i) => i >= TURNS && x.id !== t.id).length;
+  return `<aside class="diary${many ? ' linked' : ''}" aria-labelledby="diary-h"><h3 id="diary-h">Daily updates<span>${n}</span>${many ? `<small>from ${all.length} linked tasks</small>` : ''}</h3><ol tabindex="0" aria-labelledby="diary-h">${list}${left ? `<li class="older"><button type="button" data-older>Show ${left} older task${left === 1 ? '' : 's'}</button></li>` : ''}</ol></aside>`;
 }
 
 /* ---------- Yêu cầu chờ duyệt ---------- */
@@ -193,20 +222,22 @@ const SAID = { dates: ['Dates changed', 'Dates kept'], remove: ['Task deleted', 
 export const decide = (d, ok) => quick(() => store.decide(d.id, d.n, ok, d.at), (SAID[d.n] ?? SAID_SUB)[ok ? 0 : 1]);
 export const withdraw = (d) => { const t = store.get('tasks', d.id); if (!t?.asks?.[d.n]) return; const { [d.n]: _, ...asks } = t.asks; return quick(() => store.save('tasks', { ...t, asks }), 'Request withdrawn'); };
 
-export function dailyUpdate(taskId) {
+// Báo cáo ngày. Mở được từ mọi tab: nút Update ở Today, nút Add update trong công việc, hoặc Ctrl + Enter trong khung tìm.
+// day: ngày báo cáo, đổi được ngay trong form để ghi bù. back: mở từ form công việc nên xong thì quay lại đó. draft: chữ đang gõ dở khi đổi ngày.
+export function dailyUpdate(taskId, { day = ui.tab === 'today' ? ui.day : today(), back = false, draft } = {}) {
   const t = store.get('tasks', taskId); if (!t || !canUpdate(t)) return; visit(taskId);
-  const day = ui.day, id = `${day}_${t.memberId || 'none'}_${t.id}`, u = store.get('updates', id);
+  const idOn = (d) => `${d}_${t.memberId || 'none'}_${t.id}`, id = idOn(day), u = store.get('updates', id), home = back ? () => editTask(taskId) : undefined;
   const tagU = tagFor('updates', id), tagT = tagFor('tasks', t.id);
   // Ghi bù cho ngày cũ thì không kéo lùi tiến độ hiện tại, nên cũng không đụng tới việc nhỏ.
   const newer = store.all('updates').some((x) => x.taskId === t.id && x.date > day), subs = !newer && hasNew() && subsOf(t).length > 0;
-  form({
-    title: `Update for ${dm(day)}`,
+  const f = form({
+    title: `Update for ${dm(day)}`, after: home, onCancel: home, cancel: back ? 'Back' : 'Cancel', done: 'Update saved',
     fields: [
-      { type: 'html', html: `<p class="lead">${esc(t.title)}</p>` },
+      { type: 'html', html: `<p class="lead">${esc(t.title)}</p><div class="fld"><span class="lab" id="l-upday">Day</span><button type="button" class="datebox" id="f-upday" aria-haspopup="dialog" aria-labelledby="l-upday v-upday">${icon('calendar')}<b id="v-upday">${spoken(day)}</b></button></div>` },
       subs ? { name: 'ids', label: 'Sub tasks done so far', type: 'ticks', subs: t.subs, owner: t.memberId, on: (s) => s.done } : { name: 'progress', label: 'Progress', type: 'progress', value: u?.progress ?? t.progress },
-      { name: 'done', label: 'What was done today', type: 'area', value: u?.done, required: true },
+      { name: 'done', label: 'What was done', type: 'area', value: u?.done, required: true },
       { name: 'issue', label: 'Issues (leave blank if none)', type: 'area', value: u?.issue, rows: 2 },
-      linksField(u?.links),
+      linksField(draft?.links ?? u?.links),
     ],
     check: (v) => linkProblem(v.links),
     onSave: async (v, force) => {
@@ -215,9 +246,17 @@ export function dailyUpdate(taskId) {
       await store.save('updates', { id, date: day, taskId: t.id, memberId: t.memberId, done: v.done, issue: v.issue, progress: subs ? task.progress : num(v.progress), links: splitLinks(v.links) }, tagU(force));
     },
   });
+  const el = f.elements; if (draft) { el.done.value = draft.done; el.issue.value = draft.issue; if (draft.progress && el.progress) { el.progress.value = draft.progress; el.progress.dispatchEvent(new Event('input', { bubbles: true })); } }
+  const was = el.progress?.value;
+  if (matchMedia('(pointer: fine)').matches) el.done.focus(); // máy tính: gõ được ngay; điện thoại thì không để bàn phím che form
+  f.querySelector('#f-upday').onclick = (e) => pickDay(e.currentTarget, day, (d) => {
+    if (d === day) return; if (d > today()) { toast('Choose today or an earlier day'); return; }
+    const typed = unsaved(''); if (typed && store.get('updates', idOn(d))) { unsaved(`${dm(d)} already has an update. Save or close this one first.`); return; }
+    dailyUpdate(taskId, { day: d, back, draft: typed ? { done: el.done.value, issue: el.issue.value, links: splitLinks(el.links.value), progress: el.progress?.value !== was ? el.progress?.value : draft?.progress } : undefined }); document.getElementById('f-upday')?.focus();
+  }, null, { title: 'Which <b>day</b> is this for?', jump: [[today(), 'Today'], [addDays(today(), -1), 'Yesterday']] });
 }
 
-export const oldDb = () => (oldDatabase() ? `<p class="warn"><b>The database needs an update.</b> Run the latest supabase/schema.sql in the Supabase SQL Editor. Until then, ${!hasRequests() ? 'members cannot create tasks or send requests' : access.schema < 3 ? 'members cannot change Important or write why a task is blocked' : !hasNew() ? 'sub tasks, the Library and notifications stay off' : 'members cannot add tags or change their own name and department'}. Your data is kept.</p>` : '');
+export const oldDb = () => (oldDatabase() ? `<p class="warn"><b>The database needs an update.</b> Run the latest supabase/schema.sql in the Supabase SQL Editor. Until then, ${!hasRequests() ? 'members cannot create tasks or send requests' : access.schema < 3 ? 'members cannot change Important or write why a task is blocked' : !hasNew() ? 'sub tasks, the Library and notifications stay off' : access.schema < 5 ? 'members cannot add tags or change their own name and department' : 'tasks cannot repeat and tags cannot be merged'}. Your data is kept.</p>` : '');
 
 /* ---------- Summary: mỗi việc một dòng gồm người, tên, hạn và %. Vạch dưới chạy theo tiến độ ---------- */
 const slim = (t, lead, acts, { p = t.progress, day, tag = 'article', more = '', mark = '' } = {}) => {
@@ -255,13 +294,18 @@ export function todayView() {
   <div class="people">${groups.map(({ m, list, subs }) => `<section class="person"><div class="phead">${avatar(m)}<h3>${esc(m.name)}<small>${esc(m.role)}</small></h3>${m.id && list.length ? (ups.some((u) => u.memberId === m.id) ? pill('t-mint', 'Updated', 'check') : pill('t-slate', 'Not updated', 'clock')) : ''}${plus('who', m.id, m.id ? `Add a task for ${m.name}` : 'Add a task without an assignee')}</div>${list.length || subs.length ? `<ul class="rows">${list.map(row).join('')}${subs.map(part).join('')}</ul>` : `<p class="muted">No open tasks.${ui.member ? ` ${showAll()}` : ''}</p>`}</section>`).join('') || '<p class="empty">No members yet. Add people in Data.</p>'}</div>`;
 }
 
-const bigCard = (t) => { const can = canUpdate(t), wait = Object.keys(t.asks ?? {}).length; return `<article class="card" data-id="${esc(t.id)}" data-end="${esc(t.end)}"${can ? ' data-move' : ''}>${flags(t) || wait ? `<p class="flags">${flags(t)}${wait ? pill('t-slate mark', 'Waiting for approval', 'clock') : ''}</p>` : ''}<button class="link" data-act="task" data-id="${esc(t.id)}">${esc(t.title)}</button>
+const bigCard = (t, before = 0) => { const can = canUpdate(t), wait = Object.keys(t.asks ?? {}).length, marks = flags(t, before); return `<article class="card" data-id="${esc(t.id)}" data-end="${esc(t.end)}"${can ? ' data-move' : ''}>${marks || wait ? `<p class="flags">${marks}${wait ? pill('t-slate mark', 'Waiting for approval', 'clock') : ''}</p>` : ''}<button class="link" data-act="task" data-id="${esc(t.id)}">${esc(t.title)}</button>
     <p class="owner">${avatar(store.get('members', t.memberId), true)}<span>${esc(who(t.memberId))}</span>${addLike(t)}</p>${tagRow(t)}${meter(t.progress)}${subBar(t)}${reason(t)}${linkList(t.links)}
     <footer><small class="${isLate(t) ? 'late' : ''}">${isLate(t) ? 'Overdue since ' : 'Due '}${dm(t.end)}</small><select id="st-${esc(t.id)}" data-change="status" data-id="${esc(t.id)}" aria-label="Status of ${esc(t.title)}"${can ? '' : ' disabled'}>${options(STATUSES, t.status)}</select></footer></article>`; };
+// Việc lặp lại đã xong nhiều lần thì cột Done chỉ giữ lần gần nhất, các lần trước xem trong lịch sử của nó.
+function lastDone(cards) {
+  const n = new Map(), at = new Map(); for (const t of cards) if (t.series) { n.set(t.series, (n.get(t.series) ?? 0) + 1); if (!(at.get(t.series)?.start > t.start)) at.set(t.series, t); }
+  return cards.filter((t) => !t.series || at.get(t.series) === t).map((t) => [t, t.series ? n.get(t.series) - 1 : 0]);
+}
 export function kanbanView() {
   const list = chosen(), card = isBrief() ? slimCard : bigCard;
   return `${head('Kanban', peopleGroup(), tagGroup())}${alone(list)}
-  <div class="board">${STATUSES.map(([key, label]) => { const cards = list.filter((t) => t.status === key).sort(byEnd); return `<section class="col ${key}" data-drop="${key}"><h3>${label}<b>${cards.length}</b>${plus('status', key, `Add a task to ${label}`)}</h3><div class="cards" data-keep="${key}">${cards.map(card).join('')}<p class="muted">${isManager() ? 'Drag a card here' : 'No tasks'}</p></div></section>`; }).join('')}</div>`;
+  <div class="board">${STATUSES.map(([key, label]) => { const all = list.filter((t) => t.status === key).sort(byEnd), cards = key === 'done' ? lastDone(all) : all.map((t) => [t]); return `<section class="col ${key}" data-drop="${key}"><h3>${label}<b>${cards.length}</b>${plus('status', key, `Add a task to ${label}`)}</h3><div class="cards" data-keep="${key}">${cards.map(([t, before]) => card(t, before)).join('')}<p class="muted">${isManager() ? 'Drag a card here' : 'No tasks'}</p></div></section>`; }).join('')}</div>`;
 }
 export const setStatus = async (id, status) => {
   const t = store.get('tasks', id); if (!t || t.status === status) return;
@@ -289,6 +333,9 @@ export function ganttView() {
   const days = Array.from({ length: total }, (_, i) => addDays(from, i));
   const months = []; for (const d of days) { const k = d.slice(0, 7); if (months.at(-1)?.k === k) months.at(-1).n++; else months.push({ k, n: 1 }); }
   const groups = people().map(([id, name]) => ({ id, name, list: list.filter((t) => (store.get('members', t.memberId) ? t.memberId : '') === id).sort((a, b) => (a.start < b.start ? -1 : 1)) })).filter((g) => g.list.length);
+  // Các lần của một việc lặp lại nằm chung một hàng, trừ khi hai lần chồng ngày lên nhau. Tên của hàng mở lần mới nhất.
+  const lanes = (l) => { const rows = []; for (const t of l) { const r = t.series && rows.find((x) => x[0].series === t.series && x.at(-1).end < t.start); if (r) r.push(t); else rows.push([t]); } return rows; };
+  const bar = (t) => { const x = diffDays(from, t.start), n = Math.max(1, diffDays(t.start, t.end) + 1); return `<div class="gbar ${esc(t.status)}${isLate(t) ? ' overdue' : ''}" data-id="${esc(t.id)}" title="${esc(t.title)}: ${dm(t.start)} to ${dm(t.end)}, ${num(t.progress)}%" style="left:${x * w}px;width:${n * w - 2}px;--p:${clamp(num(t.progress), 0, 100)}"><i></i>${n * w > `${num(t.progress)}`.length * 8 + 22 ? `<b>${num(t.progress)}%</b>` : ''}<u></u></div>`; };
   // Ngày lễ trong khoảng đang vẽ: tô cả cột và ghi tên ở một hàng riêng, tên được tràn sang phải tới ngày lễ kế tiếp.
   const end = addDays(from, total - 1), off = holidays().filter((x) => x.end >= from && x.start <= end).map((x) => ({ ...x, at: Math.max(0, diffDays(from, x.start)), n: diffDays(x.start < from ? from : x.start, x.end > end ? end : x.end) + 1 }));
   const tip = (x) => esc(`${x.name}, ${dates(x.start, x.end)}${x.note ? `. ${x.note}` : ''}`);
@@ -302,7 +349,7 @@ export function ganttView() {
   <div class="grow ghead"><div class="gname"></div><div class="gtrack">${months.map((m) => `<span class="mon" style="width:${m.n * w}px">${m.n * w > 80 ? `<b>${monthYear(m.k)}</b>` : ''}</span>`).join('')}</div></div>
   ${off.length ? `<div class="grow ghead hols"><div class="gname">Holidays</div><div class="gtrack">${off.map((x, i) => `<b title="${tip(x)}" style="left:${x.at * w}px;min-width:${x.n * w}px;max-width:${((off[i + 1]?.at ?? total) - x.at) * w}px">${esc(x.name)}</b>`).join('')}</div></div>` : ''}
   <div class="grow ghead days"><div class="gname">Task</div><div class="gtrack">${days.map((d) => (ui.zoom === 'day' ? dayCell(d) : parse(d).getDay() === 1 ? weekCell(d) : '')).join('')}</div></div>
-  ${groups.map((g) => `<div class="grow ggroup"><div class="gname">${avatar(store.get('members', g.id), true)}<span>${esc(g.name)}</span>${plus('who', g.id, g.id ? `Add a task for ${g.name}` : 'Add a task without an assignee')}</div><div class="gtrack"></div></div>${g.list.map((t) => { const x = diffDays(from, t.start), n = Math.max(1, diffDays(t.start, t.end) + 1); return `<div class="grow"><div class="gname">${fold(t)}<button class="link" data-act="task" data-id="${esc(t.id)}" title="${esc([t.title, tagsOf(t).map((x) => `#${x}`).join(' ')].filter(Boolean).join('\n'))}">${esc(t.title)}</button>${addLike(t)}</div><div class="gtrack"><div class="gbar ${esc(t.status)}${isLate(t) ? ' overdue' : ''}" data-id="${esc(t.id)}" title="${esc(t.title)}: ${dm(t.start)} to ${dm(t.end)}, ${num(t.progress)}%" style="left:${x * w}px;width:${n * w - 2}px;--p:${clamp(num(t.progress), 0, 100)}"><i></i><b>${num(t.progress)}%</b><u></u></div></div></div>${!small && unfolded(t.id) ? subsOf(t).map((s) => part(t, s)).join('') : ''}`; }).join('')}`).join('')}
+  ${groups.map((g) => `<div class="grow ggroup"><div class="gname">${avatar(store.get('members', g.id), true)}<span>${esc(g.name)}</span>${plus('who', g.id, g.id ? `Add a task for ${g.name}` : 'Add a task without an assignee')}</div><div class="gtrack"></div></div>${lanes(g.list).map((row) => { const t = row.at(-1), r = chainOf(t)?.head?.repeat; return `<div class="grow"><div class="gname">${fold(t)}<button class="link" data-act="task" data-id="${esc(t.id)}" title="${esc([t.title, r ? sayRule(r) : '', tagsOf(t).map((x) => `#${x}`).join(' ')].filter(Boolean).join('\n'))}">${esc(t.title)}</button>${r ? `<span class="rp" title="${esc(sayRule(r))}">${icon('repeat')}<span class="sr">Repeats</span></span>` : ''}${addLike(t)}</div><div class="gtrack">${row.map(bar).join('')}</div></div>${!small && unfolded(t.id) ? subsOf(t).map((s) => part(t, s)).join('') : ''}`; }).join('')}`).join('')}
   <div class="gnow" style="--x:${diffDays(from, now)}"></div></div></div>
   <p class="legend"><span class="k doing">In progress</span><span class="k blocked">Blocked</span><span class="k done">Done</span><span class="k todo">To do</span><span class="k overdue">Red outline: overdue</span><span class="k weekend">Weekend</span><span class="k holiday">Holiday</span>${!small && list.some((t) => unfolded(t.id) && subsOf(t).length) ? '<span><i class="gdue"></i>Sub task due</span>' : ''}</p>`;
 }
